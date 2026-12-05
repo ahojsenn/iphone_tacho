@@ -5,6 +5,7 @@ Große km/h-Anzeige über einer OpenStreetMap-Karte. SwiftUI, iOS 17+, keine Abh
 ## Dateien
 
 ```
+Tacho.xcodeproj/       Xcode-Projekt
 Tacho/
 ├── TachoApp.swift     App-Einstieg, Display-an über scenePhase
 ├── ContentView.swift  Karte + Geschwindigkeitsanzeige + Attribution
@@ -12,39 +13,30 @@ Tacho/
 └── OSMMapView.swift   MKMapView mit OSM-Kacheln (UIViewRepresentable)
 ```
 
-## In Xcode einrichten
+## In Xcode öffnen
 
-1. **Projekt anlegen:** Xcode → *File → New → Project… → iOS → App*.
-   - Product Name: `Tacho`
-   - Interface: **SwiftUI**, Language: **Swift**
-   - Testing / Storage: keine
-   - Speicherort: dieser Ordner (oder beliebig).
-2. **Dateien ersetzen:** Die von Xcode erzeugten `TachoApp.swift` und `ContentView.swift` löschen
-   (*Move to Trash*). Dann die vier Dateien aus `Tacho/` per Drag & Drop in die Projektgruppe
-   `Tacho` ziehen. Im Dialog **„Copy items if needed“** und das Target **Tacho** anhaken.
-3. **Deployment Target:** Target *Tacho* → *General → Minimum Deployments* → **iOS 17.0**.
-4. **Standort-Berechtigungstext:** Target *Tacho* → Tab **Info** → unter *Custom iOS Target
-   Properties* mit „+“ einen Eintrag hinzufügen:
-   - Key: `Privacy - Location When In Use Usage Description`
-     (`NSLocationWhenInUseUsageDescription`)
-   - Value: `Die Geschwindigkeit wird über GPS ermittelt.`
+Das Projekt `Tacho.xcodeproj` liegt bei. Es braucht **Xcode 16 oder neuer**. Der Ordner `Tacho/`
+ist als synchronisierte Gruppe eingebunden: Neue Dateien darin landen automatisch im Target.
 
-   (Alternativ unter *Build Settings* die Einstellung
-   `INFOPLIST_KEY_NSLocationWhenInUseUsageDescription` setzen. Kein eigenes `Info.plist`
-   anlegen, sonst kollidiert es mit dem generierten.)
-5. **Nur Querformat:** Target *Tacho* → *General → Deployment Info → iPhone Orientation*:
-   - ☐ Portrait, ☐ Upside Down, ☑ **Landscape Left**, ☑ **Landscape Right**
-   - Auf dem iPad genauso, falls das Gerät mit angeboten wird.
-     Sonst unter *Supported Destinations* das iPad entfernen.
-6. **Signing:** Target *Tacho* → *Signing & Capabilities*:
-   - ☑ *Automatically manage signing*
-   - *Team*: eigene Apple-ID wählen (ggf. über *Add an Account…* in Xcode anmelden).
-   - Falls die Bundle-ID schon vergeben ist, eine eindeutige wählen, z. B. `de.<name>.tacho`.
-7. **Auf dem iPhone starten:** iPhone per Kabel verbinden, als Ziel wählen und ▶ drücken.
+Schon gesetzt sind:
+- iOS 17.0 als Deployment Target, nur iPhone
+- nur Querformat (Landscape Left und Right)
+- `NSLocationWhenInUseUsageDescription`: „Die Geschwindigkeit wird über GPS ermittelt.“
+- Bundle-ID `com.ahojsenn.Tacho`, automatisches Signing
+
+Selbst erledigen musst du nur:
+
+1. `Tacho.xcodeproj` doppelklicken.
+2. **Signing:** Target *Tacho* → *Signing & Capabilities* → *Team*: eigene Apple-ID wählen
+   (ggf. über *Add an Account…* in Xcode anmelden). Ist die Bundle-ID schon vergeben, eine
+   eigene eintragen.
+3. **Auf dem iPhone starten:** iPhone per Kabel verbinden, als Ziel wählen und ▶ drücken.
    - Beim ersten Mal auf dem iPhone den **Entwicklermodus** aktivieren
      (*Einstellungen → Datenschutz & Sicherheit → Entwicklermodus*).
    - Dem Entwicklerzertifikat vertrauen
      (*Einstellungen → Allgemein → VPN & Geräteverwaltung*).
+
+Das gewählte Team speichert Xcode in `project.pbxproj`. Diese Änderung kannst du committen.
 
 Im Simulator lässt sich Bewegung über *Features → Location → City Bicycle Ride* testen.
 
@@ -74,6 +66,9 @@ Im Simulator lässt sich Bewegung über *Features → Location → City Bicycle 
   lässt sich nicht abschalten.
 - **Abgelehnte Berechtigung:** Die App zeigt einen kurzen Hinweis unter „km/h“. Sie öffnet die
   Einstellungen nicht automatisch.
+- **Projekt von Hand erstellt:** `Tacho.xcodeproj` ist nicht mit Xcode erzeugt, sondern
+  nach dem Muster der Xcode-16-Vorlage geschrieben. Es enthält keinen Asset-Katalog, also
+  auch kein App-Icon. Für den eigenen Gebrauch reicht das, für den App Store nicht.
 - **Nebenläufigkeit:** `SpeedModel` ist `@MainActor`. Die Delegate-Methoden sind `nonisolated`
   und wechseln mit `MainActor.assumeIsolated` auf den Main Actor. Das geht, weil der
   `CLLocationManager` auf dem Main-Thread erzeugt wird. So kompiliert der Code ohne Warnungen
