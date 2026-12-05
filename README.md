@@ -10,7 +10,16 @@ Tacho/
 ├── TachoApp.swift     App-Einstieg, Display-an über scenePhase
 ├── ContentView.swift  Karte + Geschwindigkeitsanzeige + Attribution
 ├── SpeedModel.swift   CLLocationManager-Delegate, liefert km/h
-└── OSMMapView.swift   MKMapView mit OSM-Kacheln (UIViewRepresentable)
+├── OSMMapView.swift   MKMapView mit OSM-Kacheln (UIViewRepresentable)
+└── Assets.xcassets    App-Icon (1024 × 1024)
+tools/
+└── make_icon.swift    erzeugt das App-Icon neu
+```
+
+Icon neu erzeugen (läuft auf macOS, auch ohne Xcode):
+
+```sh
+swift tools/make_icon.swift "$PWD/Tacho/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 ```
 
 ## In Xcode öffnen
@@ -67,8 +76,9 @@ Im Simulator lässt sich Bewegung über *Features → Location → City Bicycle 
 - **Abgelehnte Berechtigung:** Die App zeigt einen kurzen Hinweis unter „km/h“. Sie öffnet die
   Einstellungen nicht automatisch.
 - **Projekt von Hand erstellt:** `Tacho.xcodeproj` ist nicht mit Xcode erzeugt, sondern
-  nach dem Muster der Xcode-16-Vorlage geschrieben. Es enthält keinen Asset-Katalog, also
-  auch kein App-Icon. Für den eigenen Gebrauch reicht das, für den App Store nicht.
+  nach dem Muster der Xcode-16-Vorlage geschrieben.
+- **App-Icon:** ein einzelnes 1024-px-Bild ohne Transparenz. Xcode leitet daraus alle Größen
+  ab. Es gibt keine eigenen Varianten für Dark Mode oder getönte Icons.
 - **Nebenläufigkeit:** `SpeedModel` ist `@MainActor`. Die Delegate-Methoden sind `nonisolated`
   und wechseln mit `MainActor.assumeIsolated` auf den Main Actor. Das geht, weil der
   `CLLocationManager` auf dem Main-Thread erzeugt wird. So kompiliert der Code ohne Warnungen
