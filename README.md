@@ -1,5 +1,8 @@
 # Tacho – Fahrrad-Tacho für iOS
 
+**▶ Web-App öffnen: https://ahojsenn.github.io/iphone_tacho/**
+(ohne GPS ausprobieren: [Demo-Fahrt](https://ahojsenn.github.io/iphone_tacho/?demo))
+
 Große km/h-Anzeige über einer OpenStreetMap-Karte. SwiftUI, iOS 17+, keine Abhängigkeiten.
 
 ## Dateien
