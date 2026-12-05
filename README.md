@@ -14,6 +14,9 @@ Tacho/
 └── Assets.xcassets    App-Icon (1024 × 1024)
 tools/
 └── make_icon.swift    erzeugt das App-Icon neu
+docs/
+├── index.html         Web-App (GitHub Pages)
+└── img/tacho-icon.png Icon für den Home-Bildschirm
 ```
 
 Icon neu erzeugen (läuft auf macOS, auch ohne Xcode):
@@ -21,6 +24,20 @@ Icon neu erzeugen (läuft auf macOS, auch ohne Xcode):
 ```sh
 swift tools/make_icon.swift "$PWD/Tacho/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 ```
+
+## Web-App (ohne Xcode, ohne Gebühr)
+
+Dieselbe Anzeige gibt es als Web-App in `docs/index.html`. GitHub Pages veröffentlicht sie unter
+**https://ahojsenn.github.io/iphone_tacho/**.
+
+- Auf dem iPhone in Safari öffnen, **Start** tippen und den Standort erlauben.
+- Über *Teilen → Zum Home-Bildschirm* wird daraus eine Vollbild-App.
+- Ohne GPS ausprobieren: https://ahojsenn.github.io/iphone_tacho/?demo
+- Querformat lässt sich im Web nicht erzwingen. Dafür die Ausrichtungssperre im Kontrollzentrum
+  lösen und das iPhone drehen.
+- Der Bildschirm bleibt über die Screen Wake Lock API an. Als Home-Bildschirm-App ist das meines Wissens
+  erst ab iOS 18.4 zuverlässig.
+- Liefert der Browser keine Geschwindigkeit, wird sie aus Strecke und Zeit berechnet.
 
 ## In Xcode öffnen
 

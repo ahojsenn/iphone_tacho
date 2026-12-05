@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<title>Tacho</title>
+<!-- Als Web-App auf dem Home-Bildschirm: Vollbild ohne Safari-Leisten -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tacho">
+<meta name="theme-color" content="#0b1522">
+<link rel="apple-touch-icon" href="img/tacho-icon.png">
+<link rel="icon" href="img/tacho-icon.png">
+<style>
+  :root { color-scheme: dark; --orange:#ff8a1f; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#0b1522; color:#fff;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Rounded","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+
+  /* Karte im Hintergrund: Kacheln liegen auf einer Ebene, die verschoben wird */
+  #map { position:fixed; inset:0; overflow:hidden; background:#dfe3e6; }
+  #layer { position:absolute; left:0; top:0; will-change:transform; }
+  #layer img { position:absolute; width:256px; height:256px; max-width:none; }
+  #me { position:fixed; left:50%; top:50%; width:22px; height:22px; margin:-11px 0 0 -11px; border-radius:50%;
+        background:#1e7bf2; border:3px solid #fff; box-shadow:0 0 0 6px rgba(30,123,242,.25); display:none; }
+
+  /* Geschwindigkeit: so groß wie möglich, auf halbtransparentem Kasten */
+  #speedBox { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%);
+    background:rgba(0,0,0,.5); border-radius:24px; padding:0 4vmin 2vmin; text-align:center; line-height:1;
+    max-width:calc(100vw - 24px); }
+  #speed { font-weight:800; font-variant-numeric:tabular-nums; letter-spacing:-0.03em;
+    font-size:min(62vh, 30vw); white-space:nowrap; }
+  #unit { font-weight:600; font-size:min(8vh, 6vw); margin-top:-1vh; }
+  #status { font-size:13px; margin-top:6px; color:#ffd8b0; min-height:1em; }
+  #status:empty { display:none; }
+
+  /* Quellenangabe, dauerhaft sichtbar */
+  #attr { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(4px + env(safe-area-inset-bottom));
+    font-size:11px; background:rgba(0,0,0,.5); padding:2px 8px; border-radius:999px; white-space:nowrap; }
+  #attr a { color:#fff; text-decoration:none; }
+
+  /* Startbildschirm: GPS und Wach-Sperre brauchen eine Berührung */
+  #start { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:16px; background:rgba(11,21,34,.92); text-align:center; padding:24px; }
+  #start h1 { margin:0; font-size:28px; }
+  #start p { margin:0; max-width:34em; color:#b8c4d0; font-size:15px; line-height:1.45; }
+  #start button { font:inherit; font-size:22px; font-weight:700; color:#0b1522; background:var(--orange);
+    border:0; border-radius:16px; padding:14px 40px; cursor:pointer; }
+  #start .small { font-size:12px; color:#7d8a97; }
+  #start a { color:inherit; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+  <div id="map"><div id="layer"></div></div>
+  <div id="me"></div>
+
+  <div id="speedBox">
+    <div id="speed">0</div>
+    <div id="unit">km/h</div>
+    <div id="status"></div>
+  </div>
+
+  <div id="attr">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></div>
+
+  <div id="start">
+    <h1>Tacho</h1>
+    <p>Zeigt die Geschwindigkeit per GPS in km/h, mit OpenStreetMap-Karte im Hintergrund.
+       Der Bildschirm bleibt an, solange die Seite offen ist.</p>
+    <button id="go">Start</button>
+    <p class="small">Tipp: In Safari über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine Vollbild-App.
+       Querformat: Ausrichtungssperre im Kontrollzentrum lösen.<br>
+       Ohne GPS ausprobieren: <a href="?demo">Demo-Fahrt</a></p>
+  </div>
+
+<script>
+"use strict";
+
+// ---------- Einstellungen ----------
+const ZOOM = 17;              // Zoomstufe der Karte
+const TILE = 256;             // Kachelgröße in Pixeln
+const STALE_MS = 3000;        // nach so langer Zeit ohne gültigen Wert: Anzeige 0
+const DEMO = new URLSearchParams(location.search).has("demo");
+
+const $ = (id) => document.getElementById(id);
+const speedEl = $("speed"), statusEl = $("status"), layer = $("layer"), mapEl = $("map");
+
+// ---------- Geschwindigkeit ----------
+let staleTimer = null;
+let lastFix = null;           // letzte Position, für die Ersatzrechnung
+
+function showSpeed(kmh) {
+  speedEl.textContent = Math.round(kmh).toFixed(0);
+}
+
+/** Gültige Geschwindigkeit in m/s übernehmen und den Timeout neu starten. */
+function acceptSpeed(ms) {
+  showSpeed(ms * 3.6);
+  clearTimeout(staleTimer);
+  staleTimer = setTimeout(() => showSpeed(0), STALE_MS);
+}
+
+/** Abstand zweier Punkte in Metern (Haversine). */
+function distance(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function onPosition(pos) {
+  const c = pos.coords;
+  const fix = { lat: c.latitude, lon: c.longitude, t: pos.timestamp, acc: c.accuracy };
+
+  if (typeof c.speed === "number" && c.speed >= 0) {
+    // Normalfall: Das Gerät liefert die Geschwindigkeit. Negative Werte sind ungültig.
+    acceptSpeed(c.speed);
+  } else if (c.speed === null && lastFix) {
+    // Ersatz, wenn der Browser keine Geschwindigkeit liefert (z. B. am Desktop):
+    // aus Strecke und Zeit berechnen; Bewegungen innerhalb der Messungenauigkeit gelten als Stillstand.
+    const dt = (fix.t - lastFix.t) / 1000;
+    if (dt >= 1) {
+      const d = distance(lastFix, fix);
+      acceptSpeed(d > Math.max(fix.acc, lastFix.acc) ? d / dt : 0);
+    }
+  }
+  if (!lastFix || fix.t - lastFix.t >= 1000) lastFix = fix;
+
+  statusEl.textContent = c.accuracy > 50 ? `GPS ungenau (±${Math.round(c.accuracy)} m)` : "";
+  $("me").style.display = "block";
+  renderMap(fix.lat, fix.lon);
+}
+
+function onPositionError(err) {
+  const texts = {
+    1: "Standortzugriff verweigert. Bitte in den Einstellungen für diese Seite erlauben.",
+    2: "Standort nicht verfügbar. Wartet auf GPS …",
+    3: "GPS antwortet nicht. Wartet weiter …",
+  };
+  statusEl.textContent = texts[err.code] || err.message;
+}
+
+// ---------- Karte aus OSM-Kacheln ----------
+const tiles = new Map();      // "x/y" → <img>
+let origin = null;            // Bezugspunkt der Kachelebene (Weltpixel), hält die Zahlen klein
+
+/** Breite/Länge → Weltpixel (Web-Mercator) bei Zoomstufe ZOOM. */
+function project(lat, lon) {
+  const n = TILE * 2 ** ZOOM;
+  const s = Math.sin(lat * Math.PI / 180);
+  return { x: (lon + 180) / 360 * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n };
+}
+
+let lastCenter = null;
+function renderMap(lat, lon) {
+  lastCenter = { lat, lon };
+  const w = mapEl.clientWidth, h = mapEl.clientHeight;
+  const c = project(lat, lon);
+  if (!origin) origin = { x: Math.floor(c.x), y: Math.floor(c.y) };
+
+  // Kacheln, die den Bildschirm abdecken, plus eine Reihe Rand
+  const max = 2 ** ZOOM;
+  const x0 = Math.floor((c.x - w / 2) / TILE) - 1, x1 = Math.floor((c.x + w / 2) / TILE) + 1;
+  const y0 = Math.max(0, Math.floor((c.y - h / 2) / TILE) - 1), y1 = Math.min(max - 1, Math.floor((c.y + h / 2) / TILE) + 1);
+
+  const wanted = new Set();
+  for (let x = x0; x <= x1; x++) {
+    for (let y = y0; y <= y1; y++) {
+      const key = x + "/" + y;
+      wanted.add(key);
+      if (tiles.has(key)) continue;
+      const img = new Image();
+      img.alt = "";
+      img.draggable = false;
+      img.src = `https://tile.openstreetmap.org/${ZOOM}/${((x % max) + max) % max}/${y}.png`;
+      img.style.left = (x * TILE - origin.x) + "px";
+      img.style.top = (y * TILE - origin.y) + "px";
+      tiles.set(key, img);
+      layer.appendChild(img);
+    }
+  }
+  // Nicht mehr sichtbare Kacheln entfernen
+  for (const [key, img] of tiles) {
+    if (!wanted.has(key)) { img.remove(); tiles.delete(key); }
+  }
+  // Ebene so verschieben, dass die Position in der Bildschirmmitte liegt
+  layer.style.transform = `translate3d(${w / 2 - (c.x - origin.x)}px, ${h / 2 - (c.y - origin.y)}px, 0)`;
+}
+
+addEventListener("resize", () => { if (lastCenter) renderMap(lastCenter.lat, lastCenter.lon); });
+
+// ---------- Bildschirm anlassen ----------
+let wakeLock = null;
+async function keepAwake() {
+  if (!("wakeLock" in navigator)) {
+    statusEl.textContent = "Dieser Browser kann den Bildschirm nicht anlassen.";
+    return;
+  }
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) {
+    statusEl.textContent = "Bildschirm bleibt evtl. nicht an: " + e.message;
+  }
+}
+// Das System gibt die Sperre beim Verlassen frei; bei Rückkehr neu anfordern.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && started) keepAwake();
+});
+
+// ---------- Demo-Fahrt (ohne GPS) ----------
+function startDemo() {
+  // Runde im Berliner Tiergarten, Tempo schwankt zwischen Stillstand und gut 40 km/h.
+  const center = { lat: 52.5145, lon: 13.3501 };
+  let angle = 0, t0 = Date.now();
+  setInterval(() => {
+    const t = (Date.now() - t0) / 1000;
+    const ms = Math.max(0, 9 * Math.sin(t / 12) + 3);          // m/s, mit Stopps
+    angle += ms / 600;                                         // Kreis mit ca. 600 m Radius
+    onPosition({
+      timestamp: Date.now(),
+      coords: {
+        latitude: center.lat + Math.sin(angle) * 600 / 111320,
+        longitude: center.lon + Math.cos(angle) * 600 / (111320 * Math.cos(center.lat * Math.PI / 180)),
+        accuracy: 5,
+        speed: ms < 0.3 ? -1 : ms,                             // im Stand ungültig wie manchmal auf dem iPhone
+      },
+    });
+  }, 1000);
+  statusEl.textContent = "";
+}
+
+// ---------- Start ----------
+let started = false;
+$("go").addEventListener("click", () => {
+  started = true;
+  $("start").hidden = true;
+  keepAwake();
+  if (DEMO) { startDemo(); return; }
+  if (!window.isSecureContext || !("geolocation" in navigator)) {
+    statusEl.textContent = "Standort nur über HTTPS verfügbar.";
+    return;
+  }
+  statusEl.textContent = "Warte auf GPS …";
+  navigator.geolocation.watchPosition(onPosition, onPositionError, {
+    enableHighAccuracy: true,
+    maximumAge: 0,
+    timeout: 15000,
+  });
+});
+if (DEMO) $("go").textContent = "Demo starten";
+</script>
+</body>
+</html>
