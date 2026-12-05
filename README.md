@@ -3,6 +3,8 @@
 **▶ Web-App öffnen: https://ahojsenn.github.io/iphone_tacho/**
 (ohne GPS ausprobieren: [Demo-Fahrt](https://ahojsenn.github.io/iphone_tacho/?demo))
 
+![Web-App während der Demo-Fahrt: 31 km/h über einer OpenStreetMap-Karte](docs/img/screenshot.png)
+
 Große km/h-Anzeige über einer OpenStreetMap-Karte. SwiftUI, iOS 17+, keine Abhängigkeiten.
 
 ## Dateien
