@@ -85,3 +85,8 @@ Im Simulator lässt sich Bewegung über *Features → Location → City Bicycle 
   im Swift-5- und im Swift-6-Sprachmodus.
 - **Hintergrund-Tracking:** nicht enthalten, wie vorgegeben. Im Hintergrund stoppt iOS die
   Ortung bei „When In Use“ selbst.
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE). Die Kartendaten stammen von OpenStreetMap und stehen unter der
+[ODbL](https://www.openstreetmap.org/copyright).
