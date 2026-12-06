@@ -12,135 +12,255 @@
 <meta name="theme-color" content="#0b1522">
 <link rel="apple-touch-icon" href="img/tacho-icon.png">
 <link rel="icon" href="img/tacho-icon.png">
+<!-- Kartenbibliothek MapLibre GL (BSD-3-Clause), mit Prüfsumme gegen veränderte Dateien -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css"
+      integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js"
+        integrity="sha384-nXMl9YiLoSG5KBPTFgvxVuIqQQcqIvo0bFrvoEaGJC6r7IibIzF1S36Zbf/sKBtL" crossorigin="anonymous"></script>
 <style>
-  :root { color-scheme: dark; --orange:#ff8a1f; }
+  :root { color-scheme: dark; --orange:#ff8a1f; --panel:rgba(0,0,0,.58);
+    --sat:env(safe-area-inset-top); --sab:env(safe-area-inset-bottom);
+    --sal:env(safe-area-inset-left); --sar:env(safe-area-inset-right); }
   * { box-sizing: border-box; }
-  html, body { margin:0; height:100%; overflow:hidden; background:#0b1522; color:#fff;
+  html, body { margin:0; height:100%; overflow:hidden; background:#f2efe9; color:#fff;
     font-family:-apple-system,BlinkMacSystemFont,"SF Pro Rounded","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
     -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  [hidden] { display:none !important; }
 
-  /* Karte im Hintergrund: Kacheln liegen auf einer Ebene, die verschoben wird */
-  #map { position:fixed; inset:0; overflow:hidden; background:#dfe3e6; }
-  /* Drehebene für Fahrtrichtung oben: dreht um die eigene Position */
-  #rot { position:absolute; inset:0; transform-origin:50% 66.667%; transition:transform .6s linear; }
-  #layer { position:absolute; left:0; top:0; will-change:transform; }
-  #layer img { position:absolute; width:256px; height:256px; max-width:none; }
-  /* Eigene Position: waagerecht mittig, ein Drittel über dem unteren Rand (mehr Sicht nach vorn) */
-  #me { position:fixed; left:50%; top:66.667%; width:22px; height:22px; margin:-11px 0 0 -11px; border-radius:50%;
-        background:#1e7bf2; border:3px solid #fff; box-shadow:0 0 0 6px rgba(30,123,242,.25); display:none; }
-  /* Pfeil in Fahrtrichtung am Positionspunkt */
-  #meDir { position:absolute; left:50%; top:50%; width:0; height:0; transition:transform .6s linear; display:none; }
-  #meDir::before { content:""; position:absolute; left:-8px; top:-30px; border:8px solid transparent;
-    border-bottom:13px solid #1e7bf2; border-top:0; }
+  /* Karte über den ganzen Bildschirm */
+  #map { position:fixed; inset:0; background:#f2efe9; -webkit-touch-callout:none; }
+  .maplibregl-canvas { outline:none; }
 
-  /* Geschwindigkeit: oben links, auf halbtransparentem Kasten */
-  #topLeft { position:fixed; left:calc(10px + env(safe-area-inset-left)); top:calc(10px + env(safe-area-inset-top));
-    display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
-  #speedBox {
-    background:rgba(0,0,0,.55); border-radius:20px; padding:0 3vmin 1.5vmin; text-align:center; line-height:1;
-    max-width:calc(100vw - 20px); }
-  #speed { font-weight:800; font-variant-numeric:tabular-nums; letter-spacing:-0.03em;
-    font-size:min(30vh, 28vw); white-space:nowrap; }
+  /* Eigene Position: Punkt mit Pfeil in Fahrtrichtung */
+  .me { width:22px; height:22px; position:relative; }
+  .me .dot { position:absolute; inset:0; border-radius:50%; background:#1e7bf2; border:3px solid #fff;
+    box-shadow:0 0 0 6px rgba(30,123,242,.25); }
+  .me .arrow { position:absolute; left:3px; top:-17px; border:8px solid transparent; border-bottom:13px solid #1e7bf2;
+    border-top:0; display:none; }
+  .me.has-dir .arrow { display:block; }
 
-  /* Schalter Norden oben / Fahrtrichtung oben */
-  #orient { display:flex; align-items:center; gap:6px; font:inherit; font-size:14px; font-weight:600; color:#fff;
-    background:rgba(0,0,0,.55); border:0; border-radius:12px; padding:6px 12px 6px 8px; cursor:pointer; }
-  #needle { width:26px; height:26px; transition:transform .6s linear; }
-  #unit { font-weight:600; font-size:min(6vh, 5vw); margin-top:-0.5vh; }
+  /* Gemeinsame Bausteine */
+  .panel { background:var(--panel); border-radius:16px; }
+  .btn { background:var(--panel); border:0; border-radius:12px; padding:8px 12px; font-size:14px; font-weight:600;
+    color:#fff; white-space:nowrap; display:inline-flex; align-items:center; gap:6px; }
+  .btn:active { background:rgba(0,0,0,.75); }
+  .btn:disabled { opacity:.55; }
+  .btn.orange { color:var(--orange); }
 
-  /* Aufgezeichneter Track auf der Karte */
-  #trackSvg { position:absolute; left:0; top:0; width:1px; height:1px; overflow:visible; z-index:1; pointer-events:none; }
-  #trackLine { fill:none; stroke:var(--orange); stroke-width:5; stroke-linecap:round; stroke-linejoin:round; opacity:.85; }
-
-  /* Track-Knöpfe oben rechts */
-  #trackBox { position:fixed; right:calc(10px + env(safe-area-inset-right)); top:calc(10px + env(safe-area-inset-top));
-    display:flex; flex-direction:column; align-items:stretch; gap:8px; }
-  #trackBox button { font:inherit; font-size:14px; font-weight:600; color:#fff; background:rgba(0,0,0,.55);
-    border:0; border-radius:12px; padding:8px 12px; cursor:pointer; text-align:center; }
-  #trackBox #gpx { color:var(--orange); }
-  #status { font-size:13px; margin-top:6px; color:#ffd8b0; min-height:1em; }
+  /* Oben: Fahren */
+  #rideTop { position:fixed; left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); top:calc(10px + var(--sat));
+    display:flex; justify-content:space-between; align-items:flex-start; gap:8px; pointer-events:none; }
+  #rideTop > * { pointer-events:auto; }
+  #topLeft { display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
+  #speedBox { background:rgba(0,0,0,.55); border-radius:20px; padding:0 3vmin 1.5vmin; text-align:center; line-height:1; }
+  #speed { font-weight:800; font-variant-numeric:tabular-nums; letter-spacing:-0.03em; white-space:nowrap;
+    font-size:min(30vh, 28vw, 220px); }
+  #unit { font-weight:600; font-size:min(6vh, 5vw, 44px); margin-top:-0.5vh; }
+  #status { font-size:13px; margin-top:6px; color:#ffd8b0; max-width:60vw; line-height:1.3; }
   #status:empty { display:none; }
+  .row { display:flex; gap:8px; align-items:center; }
+  #needle { width:24px; height:24px; transition:transform .6s linear; }
+  #trackBox { display:flex; flex-direction:column; align-items:flex-end; gap:8px; }
 
-  /* Quellenangabe, dauerhaft sichtbar */
-  #attr { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(4px + env(safe-area-inset-bottom));
-    font-size:11px; background:rgba(0,0,0,.5); padding:2px 8px; border-radius:999px; white-space:nowrap; }
+  /* Oben: Planen */
+  #planTop { position:fixed; left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); top:calc(10px + var(--sat));
+    display:flex; justify-content:space-between; align-items:flex-start; gap:8px; pointer-events:none; }
+  #planTop > * { pointer-events:auto; }
+  #planPanel { padding:12px; width:min(420px, calc(100vw - 110px)); display:flex; flex-direction:column; gap:8px; }
+  .field { display:flex; align-items:center; gap:10px; width:100%; background:rgba(255,255,255,.12); border:0;
+    border-radius:10px; padding:8px 10px; text-align:left; font-size:15px; }
+  .field span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .field.placeholder span { opacity:.6; }
+  .field i { font-style:normal; width:18px; text-align:center; }
+  #planButtons { display:flex; gap:8px; align-items:center; }
+  #planButtons .spacer { flex:1; }
+  .link { background:none; border:0; padding:6px 4px; font-size:14px; font-weight:600; }
+  .link.danger { color:#ff8f86; }
+  .dotc { display:inline-block; width:9px; height:9px; border-radius:50%; }
+
+  /* Unten */
+  #bottom { position:fixed; left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); bottom:calc(4px + var(--sab));
+    display:flex; flex-direction:column; align-items:center; gap:8px; pointer-events:none; }
+  #bottom > * { pointer-events:auto; }
+  #bottomRow { align-self:stretch; display:flex; justify-content:space-between; align-items:flex-end; gap:8px; pointer-events:none; }
+  #bottomRow > * { pointer-events:auto; }
+  #modeSwitch { display:flex; background:rgba(0,0,0,.45); border-radius:10px; padding:2px; }
+  #modeSwitch button { border:0; background:none; padding:6px 22px; border-radius:8px; font-size:14px; font-weight:600; }
+  #modeSwitch button.on { background:rgba(255,255,255,.25); }
+  #attr { font-size:11px; background:rgba(0,0,0,.5); padding:2px 8px; border-radius:999px; white-space:nowrap;
+    max-width:100%; overflow:hidden; text-overflow:ellipsis; }
   #attr a { color:#fff; text-decoration:none; }
 
+  /* Fahren: Anzeige unten links */
+  #rideInfo { padding:10px; display:flex; flex-direction:column; gap:6px; }
+  #rideInfo .big { font-weight:700; font-size:17px; font-variant-numeric:tabular-nums; display:flex; gap:14px; }
+  #rideInfo .line { font-size:14px; font-weight:600; font-variant-numeric:tabular-nums; display:flex; gap:12px;
+    flex-wrap:wrap; align-items:center; }
+  .warn { color:#ffd8b0; }
+
+  /* Planen: Übersicht unten */
+  #summary { padding:12px; width:min(520px, 100%); display:flex; flex-direction:column; gap:10px;
+    max-height:calc(100dvh - 300px - var(--sat) - var(--sab)); overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  #summary > * { flex-shrink:0; }
+  /* Flaches Querformat: Übersicht rechts neben der Eingabe statt darunter */
+  @media (orientation: landscape) and (max-height: 600px) {
+    #summary { position:fixed; right:calc(10px + var(--sar)); top:calc(64px + var(--sat)); width:min(440px, 48vw);
+      max-height:calc(100dvh - 140px - var(--sat) - var(--sab)); }
+    #planPanel { width:min(380px, 46vw); }
+  }
+  .stats { display:flex; gap:18px; }
+  .stat b { display:block; font-size:19px; font-variant-numeric:tabular-nums; }
+  .stat small { opacity:.7; font-size:12px; }
+  .traffic { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:600; }
+  .traffic small { margin-left:auto; opacity:.6; font-weight:400; font-size:11px; color:#fff; }
+  .bar { position:relative; height:8px; border-radius:4px; overflow:hidden; background:#ccc; }
+  .bar div { position:absolute; top:0; bottom:0; }
+  .legend { display:flex; gap:10px; font-size:12px; flex-wrap:wrap; }
+  .legend span { display:inline-flex; align-items:center; gap:4px; }
+  .profile { position:relative; }
+  .profile svg { display:block; width:100%; }
+  .profile .lbl { position:absolute; font-size:10px; opacity:.75; }
+  #rideGo { border:0; border-radius:12px; padding:11px; font-size:17px; font-weight:700; background:var(--orange); color:#0b1522; }
+  .compare { display:flex; flex-direction:column; gap:3px; font-size:12px; font-variant-numeric:tabular-nums; }
+  .compare button { display:flex; gap:8px; align-items:center; background:none; border:0; padding:2px 0; text-align:left; }
+  .compare .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .compare .cars { min-width:88px; text-align:right; }
+
+  /* Menüs (Kartenstil, Profil, Punkt setzen) */
+  #menuBack { position:fixed; inset:0; z-index:20; }
+  #menu { position:fixed; z-index:21; min-width:220px; max-width:calc(100vw - 20px); background:rgba(30,34,40,.97);
+    border-radius:14px; padding:6px 0; box-shadow:0 8px 30px rgba(0,0,0,.4); }
+  #menu button { display:block; width:100%; text-align:left; background:none; border:0; padding:9px 16px; font-size:15px; }
+  #menu button:disabled { opacity:.45; }
+  #menu button small { display:block; opacity:.65; font-size:12px; margin-top:2px; }
+  #menu .title { padding:6px 16px 4px; font-size:12px; opacity:.65; }
+  #menu hr { border:0; border-top:1px solid rgba(255,255,255,.12); margin:4px 0; }
+
+  /* Suche */
+  #search { position:fixed; inset:0; z-index:30; background:#14191f; display:flex; flex-direction:column;
+    padding:calc(10px + var(--sat)) calc(12px + var(--sar)) calc(10px + var(--sab)) calc(12px + var(--sal)); }
+  #search header { display:flex; gap:10px; align-items:center; }
+  #search input { flex:1; font:inherit; font-size:17px; padding:10px 12px; border-radius:10px; border:0;
+    background:rgba(255,255,255,.12); color:#fff; -webkit-user-select:text; user-select:text; }
+  #search ul { list-style:none; margin:10px 0 0; padding:0; overflow:auto; }
+  #search li button { display:block; width:100%; text-align:left; background:none; border:0;
+    border-bottom:1px solid rgba(255,255,255,.08); padding:11px 4px; font-size:16px; }
+  #search li small { display:block; opacity:.6; font-size:13px; margin-top:2px; }
+  #search .hint { opacity:.6; font-size:13px; padding:12px 4px; }
+
   /* Startbildschirm: GPS und Wach-Sperre brauchen eine Berührung */
-  #start { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  #start { position:fixed; inset:0; z-index:40; display:flex; flex-direction:column; align-items:center; justify-content:center;
     gap:16px; background:rgba(11,21,34,.92); text-align:center; padding:24px; }
   #start h1 { margin:0; font-size:28px; }
   #start p { margin:0; max-width:34em; color:#b8c4d0; font-size:15px; line-height:1.45; }
-  #start button { font:inherit; font-size:22px; font-weight:700; color:#0b1522; background:var(--orange);
-    border:0; border-radius:16px; padding:14px 40px; cursor:pointer; }
+  #start button { font-size:22px; font-weight:700; color:#0b1522; background:var(--orange);
+    border:0; border-radius:16px; padding:14px 40px; }
   #start .small { font-size:12px; color:#7d8a97; }
   #start a { color:inherit; }
-  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
-  <div id="map"><div id="rot"><div id="layer"><svg id="trackSvg"><polyline id="trackLine" points=""/></svg></div></div></div>
-  <div id="me"><div id="meDir"></div></div>
+  <div id="map"></div>
 
-  <div id="topLeft">
-    <div id="speedBox">
-      <div id="speed">0</div>
-      <div id="unit">km/h</div>
-      <div id="status"></div>
+  <!-- Fahren: oben -->
+  <div id="rideTop">
+    <div id="topLeft">
+      <div id="speedBox">
+        <div id="speed">0</div>
+        <div id="unit">km/h</div>
+        <div id="status"></div>
+      </div>
+      <div class="row">
+        <button id="orient" class="btn" title="Karte einnorden oder in Fahrtrichtung drehen">
+          <svg id="needle" viewBox="0 0 26 26" aria-hidden="true">
+            <circle cx="13" cy="13" r="12" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.5"/>
+            <path d="M13 3 L17 13 L9 13 Z" fill="#ff4b3a"/><path d="M13 23 L17 13 L9 13 Z" fill="#fff"/>
+          </svg>
+          <span id="orientLabel">Norden</span>
+        </button>
+        <button class="btn styleBtn">🗺 <span class="styleName">OSM</span></button>
+      </div>
     </div>
-    <button id="orient" title="Karte einnorden oder in Fahrtrichtung drehen">
-      <svg id="needle" viewBox="0 0 26 26" aria-hidden="true">
-        <circle cx="13" cy="13" r="12" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.5"/>
-        <path d="M13 3 L17 13 L9 13 Z" fill="#ff4b3a"/><path d="M13 23 L17 13 L9 13 Z" fill="#fff"/>
-      </svg>
-      <span id="orientLabel">Norden</span>
-    </button>
+    <div id="trackBox">
+      <button id="gpx" class="btn orange">GPX</button>
+      <button id="rec" class="btn">● Aufnahme</button>
+      <button id="newTrack" class="btn">Neuer Track</button>
+    </div>
   </div>
 
-  <div id="trackBox">
-    <button id="gpx">GPX</button>
-    <button id="newTrack">Neuer Track</button>
+  <!-- Planen: oben -->
+  <div id="planTop" hidden>
+    <div id="planPanel" class="panel">
+      <button id="startField" class="field"><i style="color:#3ec46d">●</i><span>Meine Position</span></button>
+      <button id="destField" class="field placeholder"><i>🏁</i><span>Ziel suchen …</span></button>
+      <div id="planButtons">
+        <button id="profileBtn" class="btn">🚲 <span id="profileName">Trekking</span> <span id="profileDot" class="dotc" hidden></span></button>
+        <button id="swap" class="btn" title="Start und Ziel tauschen">⇅</button>
+        <span class="spacer"></span>
+        <button id="clearPlan" class="link danger">Löschen</button>
+      </div>
+    </div>
+    <button class="btn styleBtn">🗺 <span class="styleName">OSM</span></button>
   </div>
 
-  <div id="attr">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></div>
+  <!-- Unten -->
+  <div id="bottom">
+    <div id="bottomRow">
+      <div id="rideInfo" class="panel" hidden></div>
+      <div id="summary" class="panel" hidden></div>
+      <span></span>
+      <button id="recenter" class="btn" hidden>➤ Zur Position</button>
+    </div>
+    <div id="modeSwitch">
+      <button data-mode="ride">Fahren</button>
+      <button data-mode="plan">Planen</button>
+    </div>
+    <div id="attr"></div>
+  </div>
+
+  <div id="menuBack" hidden></div>
+  <div id="menu" hidden></div>
+
+  <div id="search" hidden>
+    <header>
+      <input id="searchInput" type="search" autocomplete="off" enterkeyhint="search">
+      <button id="searchClose" class="link">Abbrechen</button>
+    </header>
+    <ul id="searchList"></ul>
+  </div>
 
   <div id="start">
     <h1>Tacho</h1>
-    <p>Zeigt die Geschwindigkeit per GPS in km/h, mit OpenStreetMap-Karte im Hintergrund.
-       Der Bildschirm bleibt an, solange die Seite offen ist. Die Strecke wird als Track aufgezeichnet
-       und lässt sich als GPX-Datei sichern.</p>
+    <p>Geschwindigkeit per GPS mit Karte, Track-Aufzeichnung als GPX und Routenplanung.
+       Der Bildschirm bleibt an, solange die Seite offen ist.</p>
     <button id="go">Start</button>
     <p class="small">Tipp: In Safari über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine Vollbild-App.
-       Querformat: Ausrichtungssperre im Kontrollzentrum lösen.<br>
+       Aufgezeichnet wird nur, solange die Seite sichtbar ist.<br>
        Ohne GPS ausprobieren: <a href="?demo">Demo-Fahrt</a></p>
   </div>
 
 <script>
 "use strict";
 
-// ---------- Einstellungen ----------
-const ZOOM = 17;              // Zoomstufe der Karte
-const TILE = 256;             // Kachelgröße in Pixeln
+// =====================================================================
+// Einstellungen und Grundlagen
+// =====================================================================
 const STALE_MS = 3000;        // nach so langer Zeit ohne gültigen Wert: Anzeige 0
 const DEMO = new URLSearchParams(location.search).has("demo");
+const UA_NOTE = "Tacho Web-App (github.com/ahojsenn/iphone_tacho)";
 
 const $ = (id) => document.getElementById(id);
-const speedEl = $("speed"), statusEl = $("status"), layer = $("layer"), mapEl = $("map");
-
-// ---------- Geschwindigkeit ----------
-let staleTimer = null;
-let lastFix = null;           // letzte Position, für die Ersatzrechnung
-
-function showSpeed(kmh) {
-  speedEl.textContent = Math.round(kmh).toFixed(0);
-}
-
-/** Gültige Geschwindigkeit in m/s übernehmen und den Timeout neu starten. */
-function acceptSpeed(ms) {
-  showSpeed(ms * 3.6);
-  clearTimeout(staleTimer);
-  staleTimer = setTimeout(() => showSpeed(0), STALE_MS);
-}
+const $$ = (sel) => document.querySelectorAll(sel);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+};
+const fmt1 = (n) => n.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const fmtKm = (m) => (m < 10000 ? fmt1(m / 1000) : Math.round(m / 1000).toLocaleString("de-DE")) + " km";
+const fmtCars = (v) => (v < 10 ? fmt1(v) : String(Math.round(v))) + " Kfz/min";
+const fmtDur = (s) => { const m = Math.round(s / 60); return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0") + " min"; };
 
 /** Abstand zweier Punkte in Metern (Haversine). */
 function distance(a, b) {
@@ -150,6 +270,153 @@ function distance(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+/** Richtung von a nach b in Grad (0 = Norden, im Uhrzeigersinn). */
+function bearing(a, b) {
+  const rad = Math.PI / 180, dLon = (b.lon - a.lon) * rad;
+  const y = Math.sin(dLon) * Math.cos(b.lat * rad);
+  const x = Math.cos(a.lat * rad) * Math.sin(b.lat * rad) - Math.sin(a.lat * rad) * Math.cos(b.lat * rad) * Math.cos(dLon);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
+
+/** Höhenmeter mit Schwelle: kleine Schwankungen (Messrauschen) zählen nicht. */
+function climb(state, ele, threshold) {
+  if (state.anchor === null) { state.anchor = ele; return; }
+  if (ele > state.anchor + threshold) { state.ascent += ele - state.anchor; state.anchor = ele; }
+  else if (ele < state.anchor - threshold) state.anchor = ele;
+}
+
+// Zustand, der über Besuche erhalten bleibt
+let mode = store.get("tacho.mode", "ride");             // "ride" | "plan"
+let headsUp = store.get("tacho.headsUp", false);
+let styleId = store.get("tacho.mapStyle", "osm");
+let recording = store.get("tacho.recording", true);
+let rideZoom = store.get("tacho.rideZoom", 16);         // Zoom beim Fahren, unabhängig von der Planungsansicht
+
+// =====================================================================
+// Kartenstile (wie bikerouter.de), alle frei nutzbar mit Quellenangabe
+// =====================================================================
+const OSM_C = '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>';
+const STYLES = {
+  osm:     { name: "OpenStreetMap", short: "OSM", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxzoom: 19, attr: OSM_C },
+  osmde:   { name: "OpenStreetMap.de", short: "OSM.de", url: "https://tile.openstreetmap.de/{z}/{x}/{y}.png", maxzoom: 19, attr: OSM_C },
+  cyclosm: { name: "CyclOSM (Fahrrad)", short: "CyclOSM", url: "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png", maxzoom: 20, attr: OSM_C + " · Stil: CyclOSM" },
+  topo:    { name: "OpenTopoMap (Höhenlinien)", short: "Topo", url: "https://a.tile.opentopomap.org/{z}/{x}/{y}.png", maxzoom: 17, attr: OSM_C + ", SRTM · Stil: © OpenTopoMap (CC-BY-SA)" },
+};
+if (!STYLES[styleId]) styleId = "osm";
+
+// =====================================================================
+// Karte
+// =====================================================================
+const start0 = store.get("tacho.lastPos", { lat: 52.5145, lon: 13.3501 });
+const map = new maplibregl.Map({
+  container: "map",
+  style: {
+    version: 8,
+    sources: Object.fromEntries(Object.entries(STYLES).map(([id, s]) =>
+      [id, { type: "raster", tiles: [s.url], tileSize: 256, maxzoom: s.maxzoom }])),
+    layers: [
+      { id: "bg", type: "background", paint: { "background-color": "#f2efe9" } },
+      ...Object.keys(STYLES).map((id) => ({ id: "tiles-" + id, type: "raster", source: id,
+        layout: { visibility: id === styleId ? "visible" : "none" }, paint: { "raster-fade-duration": 200 } })),
+    ],
+  },
+  center: [start0.lon, start0.lat],
+  zoom: 16,
+  maxZoom: 20,
+  attributionControl: false,
+  dragRotate: false,
+  pitchWithRotate: false,
+  touchPitch: false,
+  maxPitch: 0,
+  fadeDuration: 150,
+});
+map.touchZoomRotate.disableRotation();
+map.keyboard.disableRotation();
+
+const meEl = document.createElement("div");
+meEl.className = "me";
+meEl.innerHTML = '<div class="arrow"></div><div class="dot"></div>';
+const meMarker = new maplibregl.Marker({ element: meEl, rotationAlignment: "map", pitchAlignment: "map" });
+let meShown = false;
+
+const emptyLine = { type: "Feature", geometry: { type: "LineString", coordinates: [] }, properties: {} };
+map.on("load", () => {
+  map.addSource("route", { type: "geojson", data: emptyLine });
+  map.addSource("track", { type: "geojson", data: emptyLine });
+  map.addLayer({ id: "route", type: "line", source: "route",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#7340e6", "line-opacity": 0.75, "line-width": 7 } });
+  map.addLayer({ id: "track", type: "line", source: "track",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#ff8a1f", "line-opacity": 0.85, "line-width": 5 } });
+  redrawTrack();
+  showRoute();
+});
+
+function setStyle(id) {
+  styleId = id;
+  store.set("tacho.mapStyle", id);
+  for (const k of Object.keys(STYLES)) map.setLayoutProperty("tiles-" + k, "visibility", k === id ? "visible" : "none");
+  renderStyle();
+}
+function renderStyle() {
+  $$(".styleName").forEach((el) => (el.textContent = STYLES[styleId].short));
+  $("attr").innerHTML = STYLES[styleId].attr;
+}
+
+// --- Folgen: eigene Position waagerecht mittig, ein Drittel über dem unteren Rand ---
+let following = true;
+const followPadding = () => ({ top: map.getContainer().clientHeight / 3, bottom: 0, left: 0, right: 0 });
+
+function setFollowing(on) {
+  following = on;
+  $("recenter").hidden = on;
+  // Zoomen beim Folgen um die eigene Position, sonst um die Finger.
+  map.touchZoomRotate.disable(); map.scrollZoom.disable();
+  map.touchZoomRotate.enable(on ? { around: "center" } : undefined);
+  map.touchZoomRotate.disableRotation();
+  map.scrollZoom.enable(on ? { around: "center" } : undefined);
+  if (on) follow("zoom");
+}
+map.on("dragstart", () => { if (following) setFollowing(false); });
+map.on("zoomend", () => {
+  if (mode === "ride") { rideZoom = map.getZoom(); store.set("tacho.rideZoom", rideZoom); }
+});
+
+let firstCamera = true;
+function mapBearing() { return mode === "ride" && headsUp && heading !== null ? heading : 0; }
+
+/** Kamera auf die eigene Position (mit Drehung). */
+function follow(force) {
+  if (!following || !lastFix || mode !== "ride") return;
+  const opts = { center: [lastFix.lon, lastFix.lat], bearing: mapBearing(), padding: followPadding() };
+  // Beim (Wieder-)Einschalten des Folgens die Zoomstufe zum Fahren herstellen.
+  if (firstCamera || force === "zoom") opts.zoom = rideZoom;
+  if (firstCamera || force === "jump") { map.jumpTo(opts); firstCamera = false; }
+  else map.easeTo({ ...opts, duration: 900, easing: (t) => t });
+}
+
+addEventListener("resize", () => follow("jump"));
+
+// =====================================================================
+// Geschwindigkeit, Position, Fahrtrichtung
+// =====================================================================
+const speedEl = $("speed"), statusEl = $("status");
+let staleTimer = null;
+let lastFix = null;           // letzte Position
+let prevFix = null;           // Position vor ≥ 1 s, für die Ersatzrechnung
+let heading = null;           // Fahrtrichtung in Grad, bleibt im Stand erhalten
+let altitude = null;
+
+function showSpeed(kmh) { speedEl.textContent = Math.round(kmh).toFixed(0); }
+
+/** Gültige Geschwindigkeit in m/s übernehmen und den Timeout neu starten. */
+function acceptSpeed(ms) {
+  showSpeed(ms * 3.6);
+  clearTimeout(staleTimer);
+  staleTimer = setTimeout(() => showSpeed(0), STALE_MS);
+}
+
 function onPosition(pos) {
   const c = pos.coords;
   const fix = { lat: c.latitude, lon: c.longitude, t: pos.timestamp, acc: c.accuracy };
@@ -157,22 +424,34 @@ function onPosition(pos) {
   if (typeof c.speed === "number" && c.speed >= 0) {
     // Normalfall: Das Gerät liefert die Geschwindigkeit. Negative Werte sind ungültig.
     acceptSpeed(c.speed);
-  } else if (c.speed === null && lastFix) {
+  } else if (c.speed == null && prevFix) {
     // Ersatz, wenn der Browser keine Geschwindigkeit liefert (z. B. am Desktop):
     // aus Strecke und Zeit berechnen; Bewegungen innerhalb der Messungenauigkeit gelten als Stillstand.
-    const dt = (fix.t - lastFix.t) / 1000;
+    const dt = (fix.t - prevFix.t) / 1000;
     if (dt >= 1) {
-      const d = distance(lastFix, fix);
-      acceptSpeed(d > Math.max(fix.acc, lastFix.acc) ? d / dt : 0);
+      const d = distance(prevFix, fix);
+      acceptSpeed(d > Math.max(fix.acc, prevFix.acc) ? d / dt : 0);
     }
   }
-  updateHeading(c, fix);
-  if (!lastFix || fix.t - lastFix.t >= 1000) lastFix = fix;
-  recordPoint(fix, c.altitude);
 
+  // Fahrtrichtung: vom Gerät nur in Fahrt verlässlich, sonst aus den Positionen.
+  if (typeof c.heading === "number" && !isNaN(c.heading) && c.speed > 1) heading = c.heading;
+  else if (prevFix && distance(prevFix, fix) > Math.max(fix.acc, 5)) heading = bearing(prevFix, fix);
+  if (!prevFix || fix.t - prevFix.t >= 1000) prevFix = fix;
+  lastFix = fix;
+  altitude = typeof c.altitude === "number" && (c.altitudeAccuracy == null || c.altitudeAccuracy <= 30) ? c.altitude : null;
+  if (!DEMO) store.set("tacho.lastPos", { lat: fix.lat, lon: fix.lon });
+
+  recordPoint(fix, c.altitude, c.altitudeAccuracy);
   statusEl.textContent = c.accuracy > 50 ? `GPS ungenau (±${Math.round(c.accuracy)} m)` : "";
-  $("me").style.display = "block";
-  renderMap(fix.lat, fix.lon);
+
+  meMarker.setLngLat([fix.lon, fix.lat]);
+  if (!meShown) { meMarker.addTo(map); meShown = true; }
+  meEl.classList.toggle("has-dir", heading !== null);
+  if (heading !== null) meMarker.setRotation(heading);
+  renderOrientation();
+  follow();
+  renderRideInfo();
 }
 
 function onPositionError(err) {
@@ -184,141 +463,65 @@ function onPositionError(err) {
   statusEl.textContent = texts[err.code] || err.message;
 }
 
-// ---------- Karte aus OSM-Kacheln ----------
-const tiles = new Map();      // "x/y" → <img>
-let origin = null;            // Bezugspunkt der Kachelebene (Weltpixel), hält die Zahlen klein
-
-/** Breite/Länge → Weltpixel (Web-Mercator) bei Zoomstufe ZOOM. */
-function project(lat, lon) {
-  const n = TILE * 2 ** ZOOM;
-  const s = Math.sin(lat * Math.PI / 180);
-  return { x: (lon + 180) / 360 * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n };
-}
-
-let lastCenter = null;
-function renderMap(lat, lon) {
-  lastCenter = { lat, lon };
-  const w = mapEl.clientWidth, h = mapEl.clientHeight;
-  const c = project(lat, lon);
-  if (!origin) { origin = { x: Math.floor(c.x), y: Math.floor(c.y) }; redrawTrack(); }
-  const above = h * 2 / 3, below = h - above;   // Position sitzt bei 2/3 der Höhe
-
-  // Kacheln, die den Bildschirm abdecken, plus eine Reihe Rand.
-  // Bei gedrehter Karte: Kreis um die Position bis zur entferntesten Bildschirmecke.
-  const max = 2 ** ZOOM;
-  const R = Math.hypot(w / 2, above);
-  const [l, r, t, b] = headsUp ? [R, R, R, R] : [w / 2, w / 2, above, below];
-  const x0 = Math.floor((c.x - l) / TILE) - 1, x1 = Math.floor((c.x + r) / TILE) + 1;
-  const y0 = Math.max(0, Math.floor((c.y - t) / TILE) - 1), y1 = Math.min(max - 1, Math.floor((c.y + b) / TILE) + 1);
-
-  const wanted = new Set();
-  for (let x = x0; x <= x1; x++) {
-    for (let y = y0; y <= y1; y++) {
-      const key = x + "/" + y;
-      wanted.add(key);
-      if (tiles.has(key)) continue;
-      const img = new Image();
-      img.alt = "";
-      img.draggable = false;
-      img.src = `https://tile.openstreetmap.org/${ZOOM}/${((x % max) + max) % max}/${y}.png`;
-      img.style.left = (x * TILE - origin.x) + "px";
-      img.style.top = (y * TILE - origin.y) + "px";
-      tiles.set(key, img);
-      layer.appendChild(img);
-    }
-  }
-  // Nicht mehr sichtbare Kacheln entfernen
-  for (const [key, img] of tiles) {
-    if (!wanted.has(key)) { img.remove(); tiles.delete(key); }
-  }
-  // Ebene so verschieben, dass die Position waagerecht mittig und bei 2/3 der Höhe liegt
-  layer.style.transform = `translate3d(${w / 2 - (c.x - origin.x)}px, ${above - (c.y - origin.y)}px, 0)`;
-}
-
-addEventListener("resize", () => { if (lastCenter) renderMap(lastCenter.lat, lastCenter.lon); });
-
-// ---------- Ausrichtung: Norden oben oder Fahrtrichtung oben ----------
-const ORIENT_KEY = "tacho.headsUp";
-let headsUp = localStorage.getItem(ORIENT_KEY) === "1";
-let heading = null;           // Fahrtrichtung in Grad, 0 = Norden; bleibt im Stand erhalten
-let rotDeg = 0;               // aktuelle Drehung der Karte, fortlaufend (ohne Sprung bei 360°)
-
-/** Richtung von a nach b in Grad (0 = Norden, im Uhrzeigersinn). */
-function bearing(a, b) {
-  const rad = Math.PI / 180, dLon = (b.lon - a.lon) * rad;
-  const y = Math.sin(dLon) * Math.cos(b.lat * rad);
-  const x = Math.cos(a.lat * rad) * Math.sin(b.lat * rad) - Math.sin(a.lat * rad) * Math.cos(b.lat * rad) * Math.cos(dLon);
-  return (Math.atan2(y, x) / rad + 360) % 360;
-}
-
-function updateHeading(c, fix) {
-  let h = null;
-  if (typeof c.heading === "number" && !isNaN(c.heading) && c.speed > 1) {
-    h = c.heading;            // vom Gerät, nur in Fahrt verlässlich
-  } else if (lastFix && distance(lastFix, fix) > Math.max(fix.acc, 5)) {
-    h = bearing(lastFix, fix); // Ersatz: aus den letzten Positionen
-  }
-  if (h !== null) { heading = h; applyRotation(); }
-}
-
-function applyRotation() {
-  const target = headsUp && heading !== null ? -heading : 0;
-  rotDeg += ((target - rotDeg) % 360 + 540) % 360 - 180;  // kürzester Weg
-  $("rot").style.transform = `rotate(${rotDeg}deg)`;
-  $("needle").style.transform = `rotate(${rotDeg}deg)`;   // Nadel zeigt, wo auf dem Bildschirm Norden ist
-  const dir = $("meDir");
-  dir.style.display = heading === null ? "none" : "block";
-  if (heading !== null) dir.style.transform = `rotate(${heading + rotDeg}deg)`;
+// --- Ausrichtung: Norden oben oder Fahrtrichtung oben ---
+function renderOrientation() {
   $("orientLabel").textContent = headsUp ? "Fahrtrichtung" : "Norden";
+  // Die Nadel zeigt, wo auf dem Bildschirm Norden liegt.
+  $("needle").style.transform = `rotate(${-mapBearing()}deg)`;
 }
-
 $("orient").addEventListener("click", () => {
   headsUp = !headsUp;
-  localStorage.setItem(ORIENT_KEY, headsUp ? "1" : "0");
-  applyRotation();
-  if (lastCenter) renderMap(lastCenter.lat, lastCenter.lon);
+  store.set("tacho.headsUp", headsUp);
+  renderOrientation();
+  follow();
 });
-applyRotation();
 
-// ---------- Track-Aufzeichnung (GPX) ----------
+// =====================================================================
+// Track-Aufzeichnung (GPX)
+// =====================================================================
 const TRACK_KEY = "tacho.track.v1";
 const MAX_ACC = 30;           // ungenauere Punkte werden nicht aufgezeichnet (Meter)
 const MIN_STEP = 3;           // Mindestabstand zwischen zwei Punkten (Meter), filtert Zittern im Stand
 const SEG_GAP_MS = 5 * 60000; // längere Pause: neues Track-Segment, zählt nicht zur Strecke
-const trackLine = $("trackLine"), gpxBtn = $("gpx");
 
 // Punkt: [Breite, Länge, Zeit in ms, Höhe oder null]. In der Demo wird nichts gespeichert.
-let track = [];
-if (!DEMO) { try { track = JSON.parse(localStorage.getItem(TRACK_KEY)) || []; } catch { track = []; } }
-let trackDist = 0, trackPoints = "", saveTimer = null;
-
+let track = DEMO ? [] : store.get(TRACK_KEY, []);
+let trackDist = 0, saveTimer = null;
+let trackClimb = { ascent: 0, anchor: null };
 const pt = (p) => ({ lat: p[0], lon: p[1] });
 
-function linePoint(p) {
-  const q = project(p[0], p[1]);
-  return (q.x - origin.x).toFixed(1) + "," + (q.y - origin.y).toFixed(1) + " ";
-}
-
-/** Strecke und Linie komplett neu berechnen (nach dem Laden oder Zurücksetzen). */
+/** Strecke, Höhenmeter und Linie komplett neu berechnen (nach dem Laden oder Zurücksetzen). */
 function redrawTrack() {
   trackDist = 0;
-  for (let i = 1; i < track.length; i++) {
-    if (track[i][2] - track[i - 1][2] < SEG_GAP_MS) trackDist += distance(pt(track[i - 1]), pt(track[i]));
-  }
-  trackPoints = origin ? track.map(linePoint).join("") : "";
-  trackLine.setAttribute("points", trackPoints);
-  updateTrackLabel();
+  trackClimb = { ascent: 0, anchor: null };
+  track.forEach((p, i) => {
+    if (i > 0 && p[2] - track[i - 1][2] < SEG_GAP_MS) trackDist += distance(pt(track[i - 1]), pt(p));
+    if (p[3] !== null) climb(trackClimb, p[3], 5);
+  });
+  drawTrackLine();
+  renderTrackButtons();
 }
 
-function updateTrackLabel() {
-  gpxBtn.textContent = track.length < 2 ? "GPX"
-    : "GPX · " + (trackDist / 1000).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " km";
+let lineTimer = null;
+function drawTrackLine() {
+  const src = map.getSource && map.getSource("track");
+  if (!src) return;
+  src.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: track.map((p) => [p[1], p[0]]) } });
 }
 
-function recordPoint(fix, altitude) {
-  if (fix.acc > MAX_ACC) return;
+function renderTrackButtons() {
+  $("gpx").textContent = track.length < 2 ? "GPX" : "GPX · " + fmt1(trackDist / 1000) + " km";
+  $("gpx").disabled = track.length < 2;
+  $("rec").textContent = recording ? "● Aufnahme" : "❚❚ Pausiert";
+  $("newTrack").disabled = track.length === 0;
+}
+
+function recordPoint(fix, alt, altAcc) {
+  if (!recording || fix.acc > MAX_ACC) return;
   const last = track[track.length - 1];
-  const p = [+fix.lat.toFixed(6), +fix.lon.toFixed(6), fix.t, typeof altitude === "number" ? Math.round(altitude * 10) / 10 : null];
+  // GPS-Höhe nur, wenn sie halbwegs genau ist.
+  const ele = typeof alt === "number" && (altAcc == null || altAcc <= 20) ? Math.round(alt * 10) / 10 : null;
+  const p = [+fix.lat.toFixed(6), +fix.lon.toFixed(6), fix.t, ele];
   if (last) {
     if (fix.t - last[2] < 1000) return;
     const d = distance(pt(last), fix);
@@ -326,19 +529,19 @@ function recordPoint(fix, altitude) {
     if (fix.t - last[2] < SEG_GAP_MS) trackDist += d;
   }
   track.push(p);
-  if (origin) { trackPoints += linePoint(p); trackLine.setAttribute("points", trackPoints); }
-  updateTrackLabel();
+  if (ele !== null) climb(trackClimb, ele, 5);
+  // Linie höchstens einmal pro Sekunde neu zeichnen.
+  if (!lineTimer) lineTimer = setTimeout(() => { lineTimer = null; drawTrackLine(); }, 1000);
+  renderTrackButtons();
   if (!DEMO && !saveTimer) saveTimer = setTimeout(saveTrack, 5000);
 }
 
 function saveTrack() {
   clearTimeout(saveTimer); saveTimer = null;
   if (DEMO) return;
-  try { localStorage.setItem(TRACK_KEY, JSON.stringify(track)); }
-  catch { statusEl.textContent = "Track-Speicher voll – bitte GPX sichern und neuen Track beginnen."; }
+  if (!store.set(TRACK_KEY, track)) statusEl.textContent = "Track-Speicher voll – bitte GPX sichern und neuen Track beginnen.";
 }
 addEventListener("pagehide", saveTrack);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveTrack(); });
 
 function toGpx() {
   const start = new Date(track[0][2]);
@@ -354,8 +557,8 @@ function toGpx() {
   return out + "</trkseg>\n</trk>\n</gpx>\n";
 }
 
-gpxBtn.addEventListener("click", async () => {
-  if (track.length < 2) { statusEl.textContent = "Noch kein Track aufgezeichnet."; return; }
+$("gpx").addEventListener("click", async () => {
+  if (track.length < 2) return;
   const d = new Date(track[0][2]), two = (n) => String(n).padStart(2, "0");
   const name = `tacho-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.gpx`;
   const file = new File([toGpx()], name, { type: "application/gpx+xml" });
@@ -371,38 +574,575 @@ gpxBtn.addEventListener("click", async () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 });
 
+$("rec").addEventListener("click", () => {
+  recording = !recording;
+  store.set("tacho.recording", recording);
+  renderTrackButtons();
+});
+
 $("newTrack").addEventListener("click", () => {
   if (track.length && !confirm("Aktuellen Track löschen und neu beginnen? Vorher ggf. als GPX sichern.")) return;
   track = [];
   saveTrack();
   redrawTrack();
+  renderRideInfo();
 });
 
-updateTrackLabel();
+// =====================================================================
+// Routen: Belag, Verkehr, BRouter
+// =====================================================================
+const PROFILES = [
+  { id: "trekking", name: "Trekking" },
+  { id: "fastbike", name: "Schnell (Rennrad)" },
+  { id: "fastbike-lowtraffic", name: "Schnell & autoarm" },
+  { id: "safety", name: "Ruhig & sicher" },
+  { id: "gravel", name: "Gravel" },
+];
+const profileName = (id) => (PROFILES.find((p) => p.id === id) || PROFILES[0]).name;
 
-// ---------- Bildschirm anlassen ----------
-let wakeLock = null;
-async function keepAwake() {
-  if (!("wakeLock" in navigator)) {
-    statusEl.textContent = "Dieser Browser kann den Bildschirm nicht anlassen.";
-    return;
+const SURFACES = {
+  asphalt: { name: "Asphalt", color: "#5a616b" },
+  cobbles: { name: "Pflaster", color: "#9e73bf" },
+  gravel:  { name: "Schotter", color: "#d9a640" },
+  unpaved: { name: "Unbefestigt", color: "#8c6133" },
+  unknown: { name: "Unbekannt", color: "#c7c7c7" },
+};
+const TRAFFIC = [
+  { name: "autofrei", color: "#33b359" },
+  { name: "autoarm", color: "#99cc4d" },
+  { name: "mäßig Verkehr", color: "#f2a633" },
+  { name: "autoreich", color: "#e64033" },
+];
+const trafficLevel = (v) => (v < 0.3 ? 0 : v < 2 ? 1 : v < 6 ? 2 : 3);
+
+function parseTags(s) {
+  const tags = {};
+  for (const kv of s.split(" ")) { const i = kv.indexOf("="); if (i > 0) tags[kv.slice(0, i)] = kv.slice(i + 1); }
+  return tags;
+}
+
+/** Wegbeschaffenheit aus den OSM-Angaben surface, highway und tracktype. */
+function classifySurface(t) {
+  const s = t.surface;
+  if (["asphalt", "concrete", "concrete:plates", "concrete:lanes", "paved", "chipseal", "metal", "wood"].includes(s)) return "asphalt";
+  if (["paving_stones", "sett", "cobblestone", "unhewn_cobblestone", "bricks", "grass_paver"].includes(s)) return "cobbles";
+  if (["compacted", "fine_gravel", "gravel", "pebblestone", "rock"].includes(s)) return "gravel";
+  if (["ground", "dirt", "earth", "grass", "sand", "mud", "unpaved", "woodchips"].includes(s)) return "unpaved";
+  // Ohne surface-Angabe: aus der Wegart schließen.
+  if (t.highway === "track") return { grade1: "asphalt", grade2: "gravel", grade3: "unpaved", grade4: "unpaved", grade5: "unpaved" }[t.tracktype] || "unknown";
+  if (!t.highway || ["path", "footway", "bridleway", "steps"].includes(t.highway)) return "unknown";
+  return "asphalt";   // Straßen und Radwege sind ohne Angabe in aller Regel asphaltiert.
+}
+
+/** Grobe Verkehrsprognose in Kfz pro Minute tagsüber. Grundlage ist BRouters
+ *  estimated_traffic_class (1–7, aus dem Straßennetz geschätzt), sonst die Straßenart.
+ *  Faustformel: Kfz pro Tag ÷ 1000 ≈ Kfz pro Minute tagsüber. Zum Vergleichen, keine Zählung. */
+function carsPerMinute(t) {
+  const h = t.highway || "";
+  if (["cycleway", "footway", "path", "track", "pedestrian", "bridleway", "steps"].includes(h)) return 0;
+  if (t.bicycle_road === "yes" || t.cyclestreet === "yes") return 0.3;
+  const c = parseInt(t.estimated_traffic_class, 10);
+  if (c >= 1) return [0.2, 0.5, 1.5, 3, 6, 12, 25][Math.min(c, 7) - 1];
+  return { living_street: 0.2, service: 0.2, residential: 0.5, unclassified: 0.8, tertiary: 3,
+           secondary: 8, primary: 15, trunk: 25, motorway: 25 }[h.replace("_link", "")] ?? 0.5;
+}
+
+function brouterMessage(text) {
+  if (text.includes("no track found")) return "Keine Route gefunden. Liegen Start und Ziel an befahrbaren Wegen?";
+  if (/retry later/i.test(text)) return "Der Routenserver ist gerade ausgelastet. Bitte in ein paar Sekunden erneut versuchen.";
+  if (text.includes("not mapped") || text.includes("operating outside")) return "Start oder Ziel liegt außerhalb des Gebiets, das der Routenserver kennt.";
+  return text.trim() || "Keine Antwort vom Routenserver.";
+}
+
+/** Route über den öffentlichen Server brouter.de, mit Höhen, Belag und Verkehr je Abschnitt. */
+async function fetchRoute(from, to, profile) {
+  const url = `https://brouter.de/brouter?lonlats=${from.lon},${from.lat}|${to.lon},${to.lat}`
+    + `&profile=${encodeURIComponent(profile)}&alternativeidx=0&format=geojson`;
+  let text;
+  try { text = await (await fetch(url)).text(); }
+  catch { throw new Error("Keine Verbindung zum Routenserver."); }
+  let json;
+  try { json = JSON.parse(text); } catch { throw new Error(brouterMessage(text)); }
+  const f = json.features && json.features[0];
+  if (!f) throw new Error(brouterMessage(text));
+
+  // Punkte mit Strecke und geglätteten Höhenmetern.
+  const points = [];
+  let dist = 0;
+  const cl = { ascent: 0, anchor: null };
+  for (const c of f.geometry.coordinates) {
+    const p = { lat: c[1], lon: c[0] };
+    if (points.length) dist += distance(points[points.length - 1], p);
+    const ele = c.length > 2 ? c[2] : null;
+    if (ele !== null) climb(cl, ele, 3);
+    points.push({ lat: p.lat, lon: p.lon, ele, dist, ascent: cl.ascent });
   }
+
+  // Abschnitte: Jede Meldung beschreibt den Weg bis zu ihrem Endpunkt (Millionstel Grad).
+  const segments = [];
+  const msgs = f.properties.messages || [];
+  if (msgs.length > 1) {
+    const h = msgs[0], lonC = h.indexOf("Longitude"), latC = h.indexOf("Latitude"), tagC = h.indexOf("WayTags");
+    let from = 0, searchStart = 0;
+    for (const row of msgs.slice(1)) {
+      const lon = +row[lonC], lat = +row[latC];
+      let end = points.length - 1;
+      for (let i = searchStart; i < points.length; i++) {
+        if (Math.abs(points[i].lon * 1e6 - lon) < 1.5 && Math.abs(points[i].lat * 1e6 - lat) < 1.5) { end = i; break; }
+      }
+      const to = points[end].dist, tags = parseTags(row[tagC] || "");
+      const surface = classifySurface(tags), traffic = carsPerMinute(tags);
+      const last = segments[segments.length - 1];
+      if (last && last.surface === surface && last.traffic === traffic) last.to = to;
+      else if (to > from) segments.push({ from, to, surface, traffic });
+      from = to; searchStart = end;
+    }
+  }
+  return { id: Date.now() + Math.random(), profile, points, segments, duration: +f.properties["total-time"] || 0 };
+}
+
+const routeLength = (r) => r.points[r.points.length - 1].dist;
+const routeAscent = (r) => r.points[r.points.length - 1].ascent;
+const routeCars = (r) => { const L = routeLength(r); return L ? r.segments.reduce((s, g) => s + (g.to - g.from) * g.traffic, 0) / L : 0; };
+const segmentAt = (r, d) => r.segments.find((s) => d >= s.from && d <= s.to);
+
+/** Nächster Punkt der Route zu einer Position. */
+function locate(r, here) {
+  let best = Infinity, bi = 0;
+  const k = Math.cos(here.lat * Math.PI / 180);
+  for (let i = 0; i < r.points.length; i++) {
+    const p = r.points[i], dx = (p.lon - here.lon) * k, dy = p.lat - here.lat, d = dx * dx + dy * dy;
+    if (d < best) { best = d; bi = i; }
+  }
+  return { index: bi, dist: r.points[bi].dist, off: distance(here, r.points[bi]) };
+}
+
+// =====================================================================
+// Planer: Start, Ziel, Profil, Route, Profilvergleich
+// =====================================================================
+const PLAN_KEY = "tacho.plan.v1";
+const plan = Object.assign({ start: null, dest: null, profile: "trekking", route: null }, store.get(PLAN_KEY, {}));
+let calculating = false, planError = null, comparing = false;
+let comparisons = {}, compKey = null, calcToken = 0, compToken = 0;
+
+function savePlan() {
+  store.set(PLAN_KEY, { start: plan.start, dest: plan.dest, profile: plan.profile, route: plan.route });
+}
+const myPosition = () => (lastFix ? { name: "Meine Position", lat: lastFix.lat, lon: lastFix.lon } : null);
+
+/** Vergleich gilt nur für dieselben Punkte (auf etwa 10 m genau). */
+function prepareComparisons(from, to) {
+  const key = [from.lat, from.lon, to.lat, to.lon].map((v) => v.toFixed(4)).join(",");
+  if (key !== compKey) { compKey = key; comparisons = {}; comparing = false; compToken++; }
+}
+
+async function calculate() {
+  if (!plan.dest) { renderPlan(); return; }
+  const from = plan.start || myPosition();
+  if (!from) { planError = "Eigene Position noch unbekannt. Start bitte selbst wählen."; renderPlan(); return; }
+  prepareComparisons(from, plan.dest);
+  planError = null;
+  const cached = comparisons[plan.profile];
+  if (cached) { plan.route = cached; calculating = false; savePlan(); renderPlan(); showRoute(true); return; }
+  const token = ++calcToken, profile = plan.profile;
+  calculating = true; renderPlan();
   try {
-    wakeLock = await navigator.wakeLock.request("screen");
+    const r = await fetchRoute(from, plan.dest, profile);
+    if (token !== calcToken) return;
+    comparisons[profile] = r;
+    plan.route = r;
+    savePlan();
   } catch (e) {
-    statusEl.textContent = "Bildschirm bleibt evtl. nicht an: " + e.message;
+    if (token !== calcToken) return;
+    planError = e.message;
   }
+  calculating = false;
+  renderPlan();
+  // Erst nach dem Zeichnen der Übersicht einpassen, damit sie die Route nicht verdeckt.
+  if (!planError) showRoute(true);
+}
+
+/** Übrige Profile nacheinander berechnen, mit Pausen, damit der öffentliche Server nicht bremst. */
+async function compareAll() {
+  const from = plan.start || myPosition();
+  if (!plan.dest || !from || comparing) return;
+  prepareComparisons(from, plan.dest);
+  const token = ++compToken;
+  comparing = true; planError = null; renderPlan();
+  for (const p of PROFILES) {
+    while (calculating) await new Promise((r) => setTimeout(r, 300));
+    if (token !== compToken) return;
+    if (comparisons[p.id]) continue;
+    try { comparisons[p.id] = await fetchRoute(from, plan.dest, p.id); }
+    catch (e) { if (token !== compToken) return; planError = "Vergleich unvollständig: " + e.message; }
+    if (token !== compToken) return;
+    renderPlan();
+    await new Promise((r) => setTimeout(r, 2500));
+  }
+  if (token === compToken) { comparing = false; renderPlan(); }
+}
+
+function clearPlan() {
+  calcToken++; compToken++;
+  Object.assign(plan, { start: null, dest: null, route: null });
+  comparisons = {}; compKey = null; calculating = false; comparing = false; planError = null;
+  savePlan(); showRoute(); renderPlan(); renderRideInfo();
+}
+
+function setWaypoint(role, wp) {
+  if (role === "start") plan.start = wp; else plan.dest = wp;
+  savePlan();
+  showMarkers();
+  calculate();
+}
+
+// --- Route und Wegpunkte auf der Karte ---
+const startMarker = new maplibregl.Marker({ color: "#2fb35a" });
+const destMarker = new maplibregl.Marker({ color: "#e0392f" });
+
+function showMarkers() {
+  if (plan.start) startMarker.setLngLat([plan.start.lon, plan.start.lat]).addTo(map); else startMarker.remove();
+  if (plan.dest) destMarker.setLngLat([plan.dest.lon, plan.dest.lat]).addTo(map); else destMarker.remove();
+}
+
+function showRoute(fit) {
+  showMarkers();
+  const src = map.getSource && map.getSource("route");
+  if (!src) return;
+  const coords = plan.route ? plan.route.points.map((p) => [p.lon, p.lat]) : [];
+  src.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } });
+  if (fit && mode === "plan" && coords.length > 1) fitRoute();
+}
+
+/** Beim Planen die ganze Route ins Bild holen, frei von den Bedienfeldern oben und unten. */
+function fitRoute() {
+  if (!plan.route) return;
+  const b = new maplibregl.LngLatBounds();
+  plan.route.points.forEach((p) => b.extend([p.lon, p.lat]));
+  requestAnimationFrame(() => {
+    const h = map.getContainer().clientHeight, w = map.getContainer().clientWidth;
+    const sum = $("summary").getBoundingClientRect(), sumBeside = !$("summary").hidden && sum.left > w / 2 && sum.top < h / 2;
+    let top = $("planTop").getBoundingClientRect().bottom + 20;
+    let bottom = h - (sumBeside || $("summary").hidden ? $("modeSwitch") : $("bottomRow")).getBoundingClientRect().top + 20;
+    let left = 30, right = sumBeside ? w - sum.left + 20 : 30;
+    if (top + bottom > h - 80) { const k = (h - 80) / (top + bottom); top *= k; bottom *= k; }
+    if (left + right > w - 80) { const k = (w - 80) / (left + right); left *= k; right *= k; }
+    map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+    map.fitBounds(b, { padding: { top, bottom, left, right }, bearing: 0, duration: 700, maxZoom: 17 });
+  });
+}
+
+// --- Langes Drücken (bzw. Rechtsklick) auf die Karte setzt Start oder Ziel ---
+let pressTimer = null, pressAt = null;
+const canvasBox = map.getCanvasContainer();
+canvasBox.addEventListener("touchstart", (e) => {
+  clearTimeout(pressTimer);
+  if (mode !== "plan" || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  pressAt = { x: t.clientX, y: t.clientY };
+  pressTimer = setTimeout(() => {
+    const r = map.getCanvas().getBoundingClientRect();
+    pointMenu(map.unproject([pressAt.x - r.left, pressAt.y - r.top]), pressAt);
+  }, 550);
+}, { passive: true });
+canvasBox.addEventListener("touchmove", (e) => {
+  const t = e.touches[0];
+  if (pressAt && Math.hypot(t.clientX - pressAt.x, t.clientY - pressAt.y) > 10) clearTimeout(pressTimer);
+}, { passive: true });
+["touchend", "touchcancel"].forEach((ev) => canvasBox.addEventListener(ev, () => clearTimeout(pressTimer), { passive: true }));
+map.on("movestart", () => clearTimeout(pressTimer));
+map.on("contextmenu", (e) => {
+  if (mode !== "plan") return;
+  const r = map.getCanvas().getBoundingClientRect();
+  pointMenu(e.lngLat, { x: e.point.x + r.left, y: e.point.y + r.top });
+});
+
+function pointMenu(ll, at) {
+  const wp = { name: `Punkt ${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`, lat: ll.lat, lon: ll.lng };
+  openMenu({ x: at.x, y: at.y }, [
+    { title: "Punkt setzen" },
+    { label: "Als Start", action: () => setWaypoint("start", wp) },
+    { label: "Als Ziel", action: () => setWaypoint("dest", wp) },
+  ]);
+}
+
+// =====================================================================
+// Menüs
+// =====================================================================
+function openMenu(anchor, items) {
+  const m = $("menu");
+  m.innerHTML = "";
+  for (const it of items) {
+    if (it === "-") { m.appendChild(document.createElement("hr")); continue; }
+    if (it.title) { const d = document.createElement("div"); d.className = "title"; d.textContent = it.title; m.appendChild(d); continue; }
+    const b = document.createElement("button");
+    b.innerHTML = (it.checked ? "✓ " : "") + esc(it.label) + (it.sub ? `<small>${esc(it.sub)}</small>` : "");
+    b.disabled = !!it.disabled;
+    b.addEventListener("click", () => { closeMenu(); it.action(); });
+    m.appendChild(b);
+  }
+  m.hidden = false; $("menuBack").hidden = false;
+  // Unter (bzw. neben) dem Auslöser, aber im Bild halten.
+  const r = anchor instanceof Element ? anchor.getBoundingClientRect() : { left: anchor.x, bottom: anchor.y, right: anchor.x };
+  const w = m.offsetWidth, h = m.offsetHeight;
+  let x = Math.min(r.left, innerWidth - w - 10), y = r.bottom + 6;
+  if (y + h > innerHeight - 10) y = Math.max(10, (r.top ?? r.bottom) - h - 6);
+  m.style.left = Math.max(10, x) + "px";
+  m.style.top = y + "px";
+}
+function closeMenu() { $("menu").hidden = true; $("menuBack").hidden = true; }
+$("menuBack").addEventListener("click", closeMenu);
+
+$$(".styleBtn").forEach((btn) => btn.addEventListener("click", () => openMenu(btn,
+  Object.entries(STYLES).map(([id, s]) => ({ label: s.name, checked: id === styleId, action: () => setStyle(id) })))));
+
+$("profileBtn").addEventListener("click", () => openMenu($("profileBtn"), [
+  ...PROFILES.map((p) => {
+    const r = comparisons[p.id];
+    return { label: p.name, checked: p.id === plan.profile,
+             sub: r ? `${TRAFFIC[trafficLevel(routeCars(r))].name} · ≈ ${fmtCars(routeCars(r))} · ${fmtKm(routeLength(r))} · ↑ ${Math.round(routeAscent(r))} m` : "",
+             action: () => { plan.profile = p.id; savePlan(); calculate(); } };
+  }),
+  "-",
+  { label: comparing ? "Vergleiche …" : "Alle Profile vergleichen", disabled: !plan.dest || comparing, action: compareAll },
+]));
+
+// =====================================================================
+// Adresssuche (Photon, freie Ortssuche auf OSM-Basis)
+// =====================================================================
+let searchRole = "dest", searchTimer = null, searchToken = 0;
+
+function openSearch(role) {
+  searchRole = role;
+  $("search").hidden = false;
+  const input = $("searchInput");
+  input.value = "";
+  input.placeholder = role === "start" ? "Start suchen" : "Ziel suchen";
+  renderResults([]);
+  setTimeout(() => input.focus(), 50);
+}
+function closeSearch() { $("search").hidden = true; $("searchInput").blur(); }
+$("searchClose").addEventListener("click", closeSearch);
+$("startField").addEventListener("click", () => openSearch("start"));
+$("destField").addEventListener("click", () => openSearch("dest"));
+
+$("searchInput").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = $("searchInput").value.trim();
+  if (q.length < 3) { renderResults([]); return; }
+  searchTimer = setTimeout(() => search(q), 400);   // erst nach einer Tipppause fragen
+});
+
+async function search(q) {
+  const token = ++searchToken;
+  const near = lastFix || start0;
+  try {
+    const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=de&limit=8&lat=${near.lat}&lon=${near.lon}`);
+    const json = await res.json();
+    if (token !== searchToken) return;
+    renderResults(json.features.map((f) => {
+      const p = f.properties;
+      const title = p.name || [p.street, p.housenumber].filter(Boolean).join(" ") || p.city || "Ort";
+      const sub = [p.name && p.street ? [p.street, p.housenumber].filter(Boolean).join(" ") : "", p.postcode, p.city || p.county, p.country]
+        .filter(Boolean).filter((v, i, a) => a.indexOf(v) === i && v !== title).join(", ");
+      return { name: title, sub, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+    }));
+  } catch {
+    if (token === searchToken) renderResults([], "Suche gerade nicht erreichbar.");
+  }
+}
+
+function renderResults(results, message) {
+  const ul = $("searchList");
+  ul.innerHTML = "";
+  const add = (label, sub, action) => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.innerHTML = esc(label) + (sub ? `<small>${esc(sub)}</small>` : "");
+    b.addEventListener("click", action);
+    li.appendChild(b); ul.appendChild(li);
+  };
+  if (searchRole === "start") add("📍 Meine Position", "", () => { closeSearch(); setWaypoint("start", null); });
+  results.forEach((r) => add(r.name, r.sub, () => { closeSearch(); setWaypoint(searchRole, { name: r.name, lat: r.lat, lon: r.lon }); }));
+  const hint = document.createElement("li");
+  hint.className = "hint";
+  hint.textContent = message || (results.length ? "Suche: Photon / © OpenStreetMap contributors"
+    : "Tipp: Punkte lassen sich auch setzen, indem man lange auf die Karte drückt.");
+  ul.appendChild(hint);
+}
+
+$("swap").addEventListener("click", () => {
+  const s = plan.dest, d = plan.start || myPosition();
+  plan.start = s; plan.dest = d;
+  savePlan(); showMarkers(); calculate();
+});
+$("clearPlan").addEventListener("click", clearPlan);
+
+// =====================================================================
+// Anzeigen: Planen
+// =====================================================================
+function barHTML(r, colorOf) {
+  const L = routeLength(r) || 1;
+  return '<div class="bar">' + r.segments.map((s) =>
+    `<div style="left:${(s.from / L * 100).toFixed(3)}%;width:${Math.max((s.to - s.from) / L * 100, 0.15).toFixed(3)}%;background:${colorOf(s)}"></div>`).join("") + "</div>";
+}
+
+function legendHTML(r, keyOf, info) {
+  const L = routeLength(r) || 1, sums = new Map();
+  for (const s of r.segments) sums.set(keyOf(s), (sums.get(keyOf(s)) || 0) + s.to - s.from);
+  return '<div class="legend">' + [...sums].filter(([, m]) => m / L >= 0.005).sort((a, b) => b[1] - a[1]).map(([k, m]) =>
+    `<span><i class="dotc" style="background:${info(k).color}"></i>${esc(info(k).name)} ${Math.round(m / L * 100)} %</span>`).join("") + "</div>";
+}
+
+/** Höhenprofil als SVG; `pos` markiert die eigene Position (Meter ab Start). */
+function profileHTML(r, pos, height) {
+  const pts = r.points.filter((p) => p.ele !== null);
+  if (pts.length < 2) return "";
+  const W = 600, H = height, step = Math.max(1, Math.floor(pts.length / 300));
+  const s = pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
+  const lo = Math.min(...s.map((p) => p.ele)), hi = Math.max(Math.max(...s.map((p) => p.ele)), lo + 20);
+  const floor = lo - (hi - lo) * 0.1, L = routeLength(r) || 1;
+  const X = (d) => (d / L * W).toFixed(1), Y = (e) => (H - (e - floor) / (hi - floor) * H).toFixed(1);
+  const line = s.map((p, i) => (i ? "L" : "M") + X(p.dist) + "," + Y(p.ele)).join("");
+  const marker = pos == null ? "" : `<line x1="${X(pos)}" x2="${X(pos)}" y1="0" y2="${H}" stroke="#fff" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
+  return `<div class="profile"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">
+      <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a1f" stop-opacity=".7"/><stop offset="1" stop-color="#ff8a1f" stop-opacity=".12"/></linearGradient></defs>
+      <path d="${line}L${W},${H}L0,${H}Z" fill="url(#g)"/>
+      <path d="${line}" fill="none" stroke="#ff8a1f" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${marker}</svg>
+    <span class="lbl" style="left:2px;top:0">${Math.round(hi)} m</span>
+    <span class="lbl" style="left:2px;bottom:0">${Math.round(lo)} m</span>
+    <span class="lbl" style="right:2px;bottom:0">${fmtKm(L)}</span></div>`;
+}
+
+const surfaceColor = (s) => SURFACES[s.surface].color;
+const trafficColor = (s) => TRAFFIC[trafficLevel(s.traffic)].color;
+
+function renderPlan() {
+  // Eingabefelder
+  $("startField").querySelector("span").textContent = plan.start ? plan.start.name : "Meine Position";
+  $("destField").querySelector("span").textContent = plan.dest ? plan.dest.name : "Ziel suchen …";
+  $("destField").classList.toggle("placeholder", !plan.dest);
+  $("profileName").textContent = profileName(plan.profile);
+  const dot = $("profileDot");
+  dot.hidden = !plan.route;
+  if (plan.route) dot.style.background = TRAFFIC[trafficLevel(routeCars(plan.route))].color;
+  $("swap").disabled = !plan.dest;
+  $("clearPlan").hidden = !plan.dest && !plan.start;
+
+  // Übersicht unten
+  const sum = $("summary");
+  sum.hidden = mode !== "plan" || !(plan.route || calculating || planError);
+  if (sum.hidden) return;
+  let html = "";
+  if (calculating) html += "<div>⏳ Route wird berechnet …</div>";
+  else if (planError) html += `<div class="warn">⚠︎ ${esc(planError)}</div>` + (plan.dest ? '<div><button class="btn" id="retry">Erneut versuchen</button></div>' : "");
+  const r = plan.route;
+  if (r && !calculating) {
+    const cars = routeCars(r), lvl = TRAFFIC[trafficLevel(cars)];
+    html += `<div class="stats">
+        <div class="stat"><b>${fmtKm(routeLength(r))}</b><small>Strecke</small></div>
+        <div class="stat"><b>↑ ${Math.round(routeAscent(r))} m</b><small>bergauf</small></div>
+        <div class="stat"><b>${fmtDur(r.duration)}</b><small>Fahrzeit</small></div></div>
+      <div class="traffic" style="color:${lvl.color}">🚗 ${esc(lvl.name[0].toUpperCase() + lvl.name.slice(1))} · ≈ ${fmtCars(cars)}<small>grobe Schätzung</small></div>
+      ${profileHTML(r, null, 90)}
+      ${barHTML(r, surfaceColor)}${legendHTML(r, (s) => s.surface, (k) => SURFACES[k])}
+      ${barHTML(r, trafficColor)}${legendHTML(r, (s) => trafficLevel(s.traffic), (k) => TRAFFIC[k])}`;
+    if (Object.keys(comparisons).length > 1 || comparing) {
+      html += `<div class="compare"><div style="opacity:.7;font-weight:600">Vergleich${comparing ? " …" : ""}</div>` +
+        PROFILES.filter((p) => comparisons[p.id]).map((p) => {
+          const c = comparisons[p.id], cc = routeCars(c);
+          return `<button data-profile="${p.id}"><span>${p.id === plan.profile ? "◉" : "○"}</span>
+            <span class="name">${esc(p.name)}</span><span>${fmtKm(routeLength(c))}</span><span>↑ ${Math.round(routeAscent(c))}</span>
+            <span class="cars"><i class="dotc" style="background:${TRAFFIC[trafficLevel(cc)].color}"></i> ${fmtCars(cc)}</span></button>`;
+        }).join("") + "</div>";
+    }
+    html += '<button id="rideGo">🚲 Losfahren</button>';
+  }
+  sum.innerHTML = html;
+  const go = $("rideGo");
+  if (go) go.addEventListener("click", () => setMode("ride"));
+  const retry = $("retry");
+  if (retry) retry.addEventListener("click", calculate);
+  sum.querySelectorAll("[data-profile]").forEach((b) => b.addEventListener("click", () => {
+    plan.profile = b.dataset.profile; savePlan(); calculate();
+  }));
+}
+
+// =====================================================================
+// Anzeigen: Fahren
+// =====================================================================
+function renderRideInfo() {
+  const box = $("rideInfo");
+  box.hidden = mode !== "ride";
+  if (box.hidden) return;
+  let html = '<div class="big">'
+    + (altitude !== null ? `<span>⛰ ${Math.round(altitude)} m</span>` : "")
+    + `<span>↗ ${Math.round(trackClimb.ascent)} m</span></div>`;
+  const r = plan.route;
+  if (r && lastFix) {
+    const pos = locate(r, lastFix);
+    if (pos.off > 60) {
+      html += `<div class="line warn">↪ Abseits der Route (${Math.round(pos.off)} m)</div>`;
+    } else {
+      const seg = segmentAt(r, pos.dist), surf = SURFACES[seg ? seg.surface : "unknown"];
+      html += `<div class="line"><span>noch ${fmtKm(routeLength(r) - pos.dist)}</span>
+        <span>↑ ${Math.round(routeAscent(r) - r.points[pos.index].ascent)} m</span>
+        <span><i class="dotc" style="background:${surf.color}"></i> ${surf.name}</span>`
+        + (seg ? `<span><i class="dotc" style="background:${TRAFFIC[trafficLevel(seg.traffic)].color}"></i> ${TRAFFIC[trafficLevel(seg.traffic)].name}</span>` : "")
+        + "</div>";
+    }
+    html += `<div style="width:min(260px,60vw)">${profileHTML(r, pos.off > 60 ? null : pos.dist, 54)}${barHTML(r, surfaceColor)}</div>`;
+  }
+  box.innerHTML = html;
+}
+
+// =====================================================================
+// Modus: Fahren oder Planen
+// =====================================================================
+function setMode(m) {
+  mode = m;
+  store.set("tacho.mode", m);
+  $("rideTop").hidden = m !== "ride";
+  $("planTop").hidden = m !== "plan";
+  $$("#modeSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  closeMenu();
+  if (m === "ride") {
+    setFollowing(true);
+  } else {
+    setFollowing(false);
+    $("recenter").hidden = true;
+    map.easeTo({ bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 400 });
+    if (plan.route) fitRoute();
+  }
+  renderOrientation();
+  renderPlan();
+  renderRideInfo();
+}
+$$("#modeSwitch button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
+$("recenter").addEventListener("click", () => setFollowing(true));
+
+// =====================================================================
+// Bildschirm anlassen
+// =====================================================================
+let wakeLock = null, started = false;
+async function keepAwake() {
+  if (!("wakeLock" in navigator)) { statusEl.textContent = "Dieser Browser kann den Bildschirm nicht anlassen."; return; }
+  try { wakeLock = await navigator.wakeLock.request("screen"); }
+  catch (e) { statusEl.textContent = "Bildschirm bleibt evtl. nicht an: " + e.message; }
 }
 // Das System gibt die Sperre beim Verlassen frei; bei Rückkehr neu anfordern.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && started) keepAwake();
+  if (document.visibilityState === "hidden") saveTrack();
 });
 
-// ---------- Demo-Fahrt (ohne GPS) ----------
+// =====================================================================
+// Demo-Fahrt (ohne GPS)
+// =====================================================================
 function startDemo() {
   // Runde im Berliner Tiergarten, Tempo schwankt zwischen Stillstand und gut 40 km/h.
   const center = { lat: 52.5145, lon: 13.3501 };
-  let angle = 0, t0 = Date.now();
+  let angle = 0;
+  const t0 = Date.now();
   setInterval(() => {
     const t = (Date.now() - t0) / 1000;
     const ms = Math.max(0, 9 * Math.sin(t / 12) + 3);          // m/s, mit Stopps
@@ -412,7 +1152,7 @@ function startDemo() {
       coords: {
         latitude: center.lat + Math.sin(angle) * 600 / 111320,
         longitude: center.lon + Math.cos(angle) * 600 / (111320 * Math.cos(center.lat * Math.PI / 180)),
-        accuracy: 5,
+        accuracy: 5, altitude: 35 + 8 * Math.sin(angle * 3), altitudeAccuracy: 5,
         speed: ms < 0.3 ? -1 : ms,                             // im Stand ungültig wie manchmal auf dem iPhone
       },
     });
@@ -420,25 +1160,24 @@ function startDemo() {
   statusEl.textContent = "";
 }
 
-// ---------- Start ----------
-let started = false;
+// =====================================================================
+// Start
+// =====================================================================
 $("go").addEventListener("click", () => {
   started = true;
   $("start").hidden = true;
   keepAwake();
   if (DEMO) { startDemo(); return; }
-  if (!window.isSecureContext || !("geolocation" in navigator)) {
-    statusEl.textContent = "Standort nur über HTTPS verfügbar.";
-    return;
-  }
+  if (!window.isSecureContext || !("geolocation" in navigator)) { statusEl.textContent = "Standort nur über HTTPS verfügbar."; return; }
   statusEl.textContent = "Warte auf GPS …";
-  navigator.geolocation.watchPosition(onPosition, onPositionError, {
-    enableHighAccuracy: true,
-    maximumAge: 0,
-    timeout: 15000,
-  });
+  navigator.geolocation.watchPosition(onPosition, onPositionError, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
 });
 if (DEMO) $("go").textContent = "Demo starten";
+
+renderStyle();
+renderTrackButtons();
+redrawTrack();
+setMode(mode);
 </script>
 </body>
 </html>
