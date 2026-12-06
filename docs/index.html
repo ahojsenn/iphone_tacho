@@ -21,18 +21,43 @@
 
   /* Karte im Hintergrund: Kacheln liegen auf einer Ebene, die verschoben wird */
   #map { position:fixed; inset:0; overflow:hidden; background:#dfe3e6; }
+  /* Drehebene für Fahrtrichtung oben: dreht um die eigene Position */
+  #rot { position:absolute; inset:0; transform-origin:50% 66.667%; transition:transform .6s linear; }
   #layer { position:absolute; left:0; top:0; will-change:transform; }
   #layer img { position:absolute; width:256px; height:256px; max-width:none; }
-  #me { position:fixed; left:50%; top:50%; width:22px; height:22px; margin:-11px 0 0 -11px; border-radius:50%;
+  /* Eigene Position: waagerecht mittig, ein Drittel über dem unteren Rand (mehr Sicht nach vorn) */
+  #me { position:fixed; left:50%; top:66.667%; width:22px; height:22px; margin:-11px 0 0 -11px; border-radius:50%;
         background:#1e7bf2; border:3px solid #fff; box-shadow:0 0 0 6px rgba(30,123,242,.25); display:none; }
+  /* Pfeil in Fahrtrichtung am Positionspunkt */
+  #meDir { position:absolute; left:50%; top:50%; width:0; height:0; transition:transform .6s linear; display:none; }
+  #meDir::before { content:""; position:absolute; left:-8px; top:-30px; border:8px solid transparent;
+    border-bottom:13px solid #1e7bf2; border-top:0; }
 
-  /* Geschwindigkeit: so groß wie möglich, auf halbtransparentem Kasten */
-  #speedBox { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%);
-    background:rgba(0,0,0,.5); border-radius:24px; padding:0 4vmin 2vmin; text-align:center; line-height:1;
-    max-width:calc(100vw - 24px); }
+  /* Geschwindigkeit: oben links, auf halbtransparentem Kasten */
+  #topLeft { position:fixed; left:calc(10px + env(safe-area-inset-left)); top:calc(10px + env(safe-area-inset-top));
+    display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
+  #speedBox {
+    background:rgba(0,0,0,.55); border-radius:20px; padding:0 3vmin 1.5vmin; text-align:center; line-height:1;
+    max-width:calc(100vw - 20px); }
   #speed { font-weight:800; font-variant-numeric:tabular-nums; letter-spacing:-0.03em;
-    font-size:min(62vh, 30vw); white-space:nowrap; }
-  #unit { font-weight:600; font-size:min(8vh, 6vw); margin-top:-1vh; }
+    font-size:min(30vh, 28vw); white-space:nowrap; }
+
+  /* Schalter Norden oben / Fahrtrichtung oben */
+  #orient { display:flex; align-items:center; gap:6px; font:inherit; font-size:14px; font-weight:600; color:#fff;
+    background:rgba(0,0,0,.55); border:0; border-radius:12px; padding:6px 12px 6px 8px; cursor:pointer; }
+  #needle { width:26px; height:26px; transition:transform .6s linear; }
+  #unit { font-weight:600; font-size:min(6vh, 5vw); margin-top:-0.5vh; }
+
+  /* Aufgezeichneter Track auf der Karte */
+  #trackSvg { position:absolute; left:0; top:0; width:1px; height:1px; overflow:visible; z-index:1; pointer-events:none; }
+  #trackLine { fill:none; stroke:var(--orange); stroke-width:5; stroke-linecap:round; stroke-linejoin:round; opacity:.85; }
+
+  /* Track-Knöpfe oben rechts */
+  #trackBox { position:fixed; right:calc(10px + env(safe-area-inset-right)); top:calc(10px + env(safe-area-inset-top));
+    display:flex; flex-direction:column; align-items:stretch; gap:8px; }
+  #trackBox button { font:inherit; font-size:14px; font-weight:600; color:#fff; background:rgba(0,0,0,.55);
+    border:0; border-radius:12px; padding:8px 12px; cursor:pointer; text-align:center; }
+  #trackBox #gpx { color:var(--orange); }
   #status { font-size:13px; margin-top:6px; color:#ffd8b0; min-height:1em; }
   #status:empty { display:none; }
 
@@ -54,13 +79,27 @@
 </style>
 </head>
 <body>
-  <div id="map"><div id="layer"></div></div>
-  <div id="me"></div>
+  <div id="map"><div id="rot"><div id="layer"><svg id="trackSvg"><polyline id="trackLine" points=""/></svg></div></div></div>
+  <div id="me"><div id="meDir"></div></div>
 
-  <div id="speedBox">
-    <div id="speed">0</div>
-    <div id="unit">km/h</div>
-    <div id="status"></div>
+  <div id="topLeft">
+    <div id="speedBox">
+      <div id="speed">0</div>
+      <div id="unit">km/h</div>
+      <div id="status"></div>
+    </div>
+    <button id="orient" title="Karte einnorden oder in Fahrtrichtung drehen">
+      <svg id="needle" viewBox="0 0 26 26" aria-hidden="true">
+        <circle cx="13" cy="13" r="12" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.5"/>
+        <path d="M13 3 L17 13 L9 13 Z" fill="#ff4b3a"/><path d="M13 23 L17 13 L9 13 Z" fill="#fff"/>
+      </svg>
+      <span id="orientLabel">Norden</span>
+    </button>
+  </div>
+
+  <div id="trackBox">
+    <button id="gpx">GPX</button>
+    <button id="newTrack">Neuer Track</button>
   </div>
 
   <div id="attr">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></div>
@@ -68,7 +107,8 @@
   <div id="start">
     <h1>Tacho</h1>
     <p>Zeigt die Geschwindigkeit per GPS in km/h, mit OpenStreetMap-Karte im Hintergrund.
-       Der Bildschirm bleibt an, solange die Seite offen ist.</p>
+       Der Bildschirm bleibt an, solange die Seite offen ist. Die Strecke wird als Track aufgezeichnet
+       und lässt sich als GPX-Datei sichern.</p>
     <button id="go">Start</button>
     <p class="small">Tipp: In Safari über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine Vollbild-App.
        Querformat: Ausrichtungssperre im Kontrollzentrum lösen.<br>
@@ -126,7 +166,9 @@ function onPosition(pos) {
       acceptSpeed(d > Math.max(fix.acc, lastFix.acc) ? d / dt : 0);
     }
   }
+  updateHeading(c, fix);
   if (!lastFix || fix.t - lastFix.t >= 1000) lastFix = fix;
+  recordPoint(fix, c.altitude);
 
   statusEl.textContent = c.accuracy > 50 ? `GPS ungenau (±${Math.round(c.accuracy)} m)` : "";
   $("me").style.display = "block";
@@ -158,12 +200,16 @@ function renderMap(lat, lon) {
   lastCenter = { lat, lon };
   const w = mapEl.clientWidth, h = mapEl.clientHeight;
   const c = project(lat, lon);
-  if (!origin) origin = { x: Math.floor(c.x), y: Math.floor(c.y) };
+  if (!origin) { origin = { x: Math.floor(c.x), y: Math.floor(c.y) }; redrawTrack(); }
+  const above = h * 2 / 3, below = h - above;   // Position sitzt bei 2/3 der Höhe
 
-  // Kacheln, die den Bildschirm abdecken, plus eine Reihe Rand
+  // Kacheln, die den Bildschirm abdecken, plus eine Reihe Rand.
+  // Bei gedrehter Karte: Kreis um die Position bis zur entferntesten Bildschirmecke.
   const max = 2 ** ZOOM;
-  const x0 = Math.floor((c.x - w / 2) / TILE) - 1, x1 = Math.floor((c.x + w / 2) / TILE) + 1;
-  const y0 = Math.max(0, Math.floor((c.y - h / 2) / TILE) - 1), y1 = Math.min(max - 1, Math.floor((c.y + h / 2) / TILE) + 1);
+  const R = Math.hypot(w / 2, above);
+  const [l, r, t, b] = headsUp ? [R, R, R, R] : [w / 2, w / 2, above, below];
+  const x0 = Math.floor((c.x - l) / TILE) - 1, x1 = Math.floor((c.x + r) / TILE) + 1;
+  const y0 = Math.max(0, Math.floor((c.y - t) / TILE) - 1), y1 = Math.min(max - 1, Math.floor((c.y + b) / TILE) + 1);
 
   const wanted = new Set();
   for (let x = x0; x <= x1; x++) {
@@ -185,11 +231,154 @@ function renderMap(lat, lon) {
   for (const [key, img] of tiles) {
     if (!wanted.has(key)) { img.remove(); tiles.delete(key); }
   }
-  // Ebene so verschieben, dass die Position in der Bildschirmmitte liegt
-  layer.style.transform = `translate3d(${w / 2 - (c.x - origin.x)}px, ${h / 2 - (c.y - origin.y)}px, 0)`;
+  // Ebene so verschieben, dass die Position waagerecht mittig und bei 2/3 der Höhe liegt
+  layer.style.transform = `translate3d(${w / 2 - (c.x - origin.x)}px, ${above - (c.y - origin.y)}px, 0)`;
 }
 
 addEventListener("resize", () => { if (lastCenter) renderMap(lastCenter.lat, lastCenter.lon); });
+
+// ---------- Ausrichtung: Norden oben oder Fahrtrichtung oben ----------
+const ORIENT_KEY = "tacho.headsUp";
+let headsUp = localStorage.getItem(ORIENT_KEY) === "1";
+let heading = null;           // Fahrtrichtung in Grad, 0 = Norden; bleibt im Stand erhalten
+let rotDeg = 0;               // aktuelle Drehung der Karte, fortlaufend (ohne Sprung bei 360°)
+
+/** Richtung von a nach b in Grad (0 = Norden, im Uhrzeigersinn). */
+function bearing(a, b) {
+  const rad = Math.PI / 180, dLon = (b.lon - a.lon) * rad;
+  const y = Math.sin(dLon) * Math.cos(b.lat * rad);
+  const x = Math.cos(a.lat * rad) * Math.sin(b.lat * rad) - Math.sin(a.lat * rad) * Math.cos(b.lat * rad) * Math.cos(dLon);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
+
+function updateHeading(c, fix) {
+  let h = null;
+  if (typeof c.heading === "number" && !isNaN(c.heading) && c.speed > 1) {
+    h = c.heading;            // vom Gerät, nur in Fahrt verlässlich
+  } else if (lastFix && distance(lastFix, fix) > Math.max(fix.acc, 5)) {
+    h = bearing(lastFix, fix); // Ersatz: aus den letzten Positionen
+  }
+  if (h !== null) { heading = h; applyRotation(); }
+}
+
+function applyRotation() {
+  const target = headsUp && heading !== null ? -heading : 0;
+  rotDeg += ((target - rotDeg) % 360 + 540) % 360 - 180;  // kürzester Weg
+  $("rot").style.transform = `rotate(${rotDeg}deg)`;
+  $("needle").style.transform = `rotate(${rotDeg}deg)`;   // Nadel zeigt, wo auf dem Bildschirm Norden ist
+  const dir = $("meDir");
+  dir.style.display = heading === null ? "none" : "block";
+  if (heading !== null) dir.style.transform = `rotate(${heading + rotDeg}deg)`;
+  $("orientLabel").textContent = headsUp ? "Fahrtrichtung" : "Norden";
+}
+
+$("orient").addEventListener("click", () => {
+  headsUp = !headsUp;
+  localStorage.setItem(ORIENT_KEY, headsUp ? "1" : "0");
+  applyRotation();
+  if (lastCenter) renderMap(lastCenter.lat, lastCenter.lon);
+});
+applyRotation();
+
+// ---------- Track-Aufzeichnung (GPX) ----------
+const TRACK_KEY = "tacho.track.v1";
+const MAX_ACC = 30;           // ungenauere Punkte werden nicht aufgezeichnet (Meter)
+const MIN_STEP = 3;           // Mindestabstand zwischen zwei Punkten (Meter), filtert Zittern im Stand
+const SEG_GAP_MS = 5 * 60000; // längere Pause: neues Track-Segment, zählt nicht zur Strecke
+const trackLine = $("trackLine"), gpxBtn = $("gpx");
+
+// Punkt: [Breite, Länge, Zeit in ms, Höhe oder null]. In der Demo wird nichts gespeichert.
+let track = [];
+if (!DEMO) { try { track = JSON.parse(localStorage.getItem(TRACK_KEY)) || []; } catch { track = []; } }
+let trackDist = 0, trackPoints = "", saveTimer = null;
+
+const pt = (p) => ({ lat: p[0], lon: p[1] });
+
+function linePoint(p) {
+  const q = project(p[0], p[1]);
+  return (q.x - origin.x).toFixed(1) + "," + (q.y - origin.y).toFixed(1) + " ";
+}
+
+/** Strecke und Linie komplett neu berechnen (nach dem Laden oder Zurücksetzen). */
+function redrawTrack() {
+  trackDist = 0;
+  for (let i = 1; i < track.length; i++) {
+    if (track[i][2] - track[i - 1][2] < SEG_GAP_MS) trackDist += distance(pt(track[i - 1]), pt(track[i]));
+  }
+  trackPoints = origin ? track.map(linePoint).join("") : "";
+  trackLine.setAttribute("points", trackPoints);
+  updateTrackLabel();
+}
+
+function updateTrackLabel() {
+  gpxBtn.textContent = track.length < 2 ? "GPX"
+    : "GPX · " + (trackDist / 1000).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " km";
+}
+
+function recordPoint(fix, altitude) {
+  if (fix.acc > MAX_ACC) return;
+  const last = track[track.length - 1];
+  const p = [+fix.lat.toFixed(6), +fix.lon.toFixed(6), fix.t, typeof altitude === "number" ? Math.round(altitude * 10) / 10 : null];
+  if (last) {
+    if (fix.t - last[2] < 1000) return;
+    const d = distance(pt(last), fix);
+    if (d < MIN_STEP) return;
+    if (fix.t - last[2] < SEG_GAP_MS) trackDist += d;
+  }
+  track.push(p);
+  if (origin) { trackPoints += linePoint(p); trackLine.setAttribute("points", trackPoints); }
+  updateTrackLabel();
+  if (!DEMO && !saveTimer) saveTimer = setTimeout(saveTrack, 5000);
+}
+
+function saveTrack() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (DEMO) return;
+  try { localStorage.setItem(TRACK_KEY, JSON.stringify(track)); }
+  catch { statusEl.textContent = "Track-Speicher voll – bitte GPX sichern und neuen Track beginnen."; }
+}
+addEventListener("pagehide", saveTrack);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveTrack(); });
+
+function toGpx() {
+  const start = new Date(track[0][2]);
+  let out = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<gpx version="1.1" creator="Tacho" xmlns="http://www.topografix.com/GPX/1/1">\n'
+    + `<metadata><time>${start.toISOString()}</time></metadata>\n`
+    + `<trk><name>Tacho ${start.toLocaleString("de-DE")}</name>\n<trkseg>\n`;
+  track.forEach((p, i) => {
+    if (i > 0 && p[2] - track[i - 1][2] >= SEG_GAP_MS) out += "</trkseg>\n<trkseg>\n";
+    out += `<trkpt lat="${p[0]}" lon="${p[1]}">` + (p[3] !== null ? `<ele>${p[3]}</ele>` : "")
+      + `<time>${new Date(p[2]).toISOString()}</time></trkpt>\n`;
+  });
+  return out + "</trkseg>\n</trk>\n</gpx>\n";
+}
+
+gpxBtn.addEventListener("click", async () => {
+  if (track.length < 2) { statusEl.textContent = "Noch kein Track aufgezeichnet."; return; }
+  const d = new Date(track[0][2]), two = (n) => String(n).padStart(2, "0");
+  const name = `tacho-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.gpx`;
+  const file = new File([toGpx()], name, { type: "application/gpx+xml" });
+  // Auf dem iPhone: Teilen-Menü (z. B. „In Dateien sichern“); sonst normaler Download.
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+});
+
+$("newTrack").addEventListener("click", () => {
+  if (track.length && !confirm("Aktuellen Track löschen und neu beginnen? Vorher ggf. als GPX sichern.")) return;
+  track = [];
+  saveTrack();
+  redrawTrack();
+});
+
+updateTrackLabel();
 
 // ---------- Bildschirm anlassen ----------
 let wakeLock = null;
