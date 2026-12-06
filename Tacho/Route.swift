@@ -1,6 +1,7 @@
 import Foundation
 import CoreLocation
 import SwiftUI
+import UIKit
 
 /// Wegbeschaffenheit, grob zusammengefasst aus den OSM-Angaben `surface`, `highway` und `tracktype`.
 enum Surface: String, Codable, CaseIterable {
@@ -141,6 +142,18 @@ enum RouteProfile: String, CaseIterable, Identifiable, Codable {
         case .gravel: "Gravel"
         }
     }
+
+    /// Linienfarbe auf der Karte, damit sich verglichene Routen unterscheiden (wie in der Web-App).
+    var uiColor: UIColor {
+        switch self {
+        case .trekking: UIColor(red: 0.45, green: 0.25, blue: 0.90, alpha: 1)
+        case .fastbike: UIColor(red: 0.12, green: 0.44, blue: 0.82, alpha: 1)
+        case .lowtraffic: UIColor(red: 0.06, green: 0.62, blue: 0.53, alpha: 1)
+        case .safety: UIColor(red: 0.84, green: 0.20, blue: 0.52, alpha: 1)
+        case .gravel: UIColor(red: 0.60, green: 0.36, blue: 0.12, alpha: 1)
+        }
+    }
+    var color: Color { Color(uiColor: uiColor) }
 }
 
 /// Ein benannter Punkt (Start oder Ziel).
@@ -185,6 +198,8 @@ struct Route: Codable, Identifiable {
     let segments: [Segment]
     /// Fahrzeit laut BRouter (Sekunden).
     let duration: Double
+    /// In so vielen Teilstücken berechnet (lange Strecken); `nil` = am Stück.
+    var legs: Int? = nil
 
     var length: Double { points.last?.dist ?? 0 }
     var ascent: Double { points.last?.ascent ?? 0 }
@@ -219,6 +234,34 @@ struct Route: Codable, Identifiable {
         segments.first { distance >= $0.from && distance <= $0.to }?.surface ?? .unknown
     }
 
+    /// Eine Etappe: Abschnitt der Route mit Länge, Höhenmetern und Fahrzeit.
+    struct Stage: Identifiable {
+        let number: Int
+        let from: Point
+        let to: Point
+        let duration: Double
+        var id: Int { number }
+        var length: Double { to.dist - from.dist }
+        var ascent: Double { to.ascent - from.ascent }
+    }
+
+    /// Route in Etappen von etwa `km` aufteilen; leer, wenn sie kaum länger als eine Etappe ist.
+    func stages(km: Int) -> [Stage] {
+        guard km > 0, let last = points.last, let first = points.first else { return [] }
+        let step = Double(km) * 1000
+        guard length > step * 1.33 else { return [] }
+        let n = max(2, Int((length / step).rounded()))
+        var out: [Stage] = []
+        var prev = first
+        for i in 1...n {
+            let d = length * Double(i) / Double(n)
+            let end = i == n ? last : (points.first { $0.dist >= d } ?? last)
+            out.append(Stage(number: i, from: prev, to: end, duration: duration * (end.dist - prev.dist) / length))
+            prev = end
+        }
+        return out
+    }
+
     /// Nächster Punkt der Route zu einer Position: Strecke ab Start und Abstand zur Route.
     func locate(_ coordinate: CLLocationCoordinate2D) -> (distance: Double, offRoute: Double, index: Int)? {
         let here = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
@@ -232,17 +275,201 @@ struct Route: Codable, Identifiable {
     }
 }
 
+// MARK: - openrouteservice (Leitweg für lange Strecken)
+
+/// Weg über Land (Fähren gemieden) von openrouteservice, nur als Vorlage für die Zwischenpunkte.
+/// Braucht einen eigenen, kostenlosen Schlüssel von HeiGIT (openrouteservice.org).
+enum OpenRouteService {
+    static let keyDefaultsName = "orsKey"
+    static var key: String? {
+        let k = UserDefaults.standard.string(forKey: keyDefaultsName)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return k.isEmpty ? nil : k
+    }
+
+    static func guide(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D,
+                      profile: RouteProfile, key: String) async throws -> Route {
+        let ors: String
+        switch profile {
+        case .fastbike, .lowtraffic: ors = "cycling-road"
+        case .gravel: ors = "cycling-mountain"
+        default: ors = "cycling-regular"
+        }
+        var request = URLRequest(url: URL(string: "https://api.heigit.org/openrouteservice/v2/directions/\(ors)/geojson")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue(key, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "coordinates": [[a.longitude, a.latitude], [b.longitude, b.latitude]],
+            "options": ["avoid_features": ["ferries"]],
+            "instructions": false,
+        ])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard status == 200,
+              let feature = (json?["features"] as? [[String: Any]])?.first,
+              let coords = (feature["geometry"] as? [String: Any])?["coordinates"] as? [[Double]] else {
+            switch status {
+            case 401, 403: throw BRouter.Failure(message: "openrouteservice: Schlüssel ungültig.")
+            case 429: throw BRouter.Failure(message: "openrouteservice: Tageskontingent erschöpft.")
+            default:
+                let err = json?["error"]
+                let msg = (err as? [String: Any])?["message"] as? String ?? err as? String ?? "Fehler \(status)"
+                throw BRouter.Failure(message: "openrouteservice: \(msg)")
+            }
+        }
+        var points: [Route.Point] = []
+        var dist = 0.0
+        for c in coords where c.count >= 2 {
+            if let p = points.last {
+                dist += CLLocation(latitude: p.lat, longitude: p.lon).distance(from: CLLocation(latitude: c[1], longitude: c[0]))
+            }
+            points.append(.init(lat: c[1], lon: c[0], ele: nil, dist: dist, ascent: 0))
+        }
+        return Route(profile: profile, points: points, segments: [], duration: 0)
+    }
+}
+
 // MARK: - BRouter
 
 enum BRouter {
     struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
+        var isTooLong: Bool { message.contains("zu lang") }
+        var isBusy: Bool { message.contains("ausgelastet") }
+        var isUnroutable: Bool { message.contains("Keine Route") || message.contains("außerhalb") }
     }
 
-    /// Berechnet eine Route über den öffentlichen Server brouter.de.
-    static func route(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D,
-                      profile: RouteProfile) async throws -> Route {
+    @MainActor private static var lastRequest = Date.distantPast
+    static let legKm = 80.0          // Teilstücke von höchstens etwa so viel Luftlinie
+    static let directMaxKm = 120.0   // bis hierhin erst am Stück versuchen
+
+    /// Berechnet eine Route über brouter.de. Lange Strecken rechnet der öffentliche Server nicht
+    /// in 7 s: dann in Teilstücken von etwa `legKm` Luftlinie, nacheinander, und zusammengesetzt.
+    /// Die Zwischenpunkte liegen auf einer schon bekannten Route (`guide`), sonst auf der Luftlinie.
+    /// `progress(0, 0)`: Leitweg über Land wird gesucht; `progress(i, n)`: Teilstück i von n.
+    /// `onGuideError`: Der Leitweg über openrouteservice hat nicht geklappt (es geht ohne weiter).
+    static func route(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D, profile: RouteProfile,
+                      guide: Route? = nil, progress: ((Int, Int) -> Void)? = nil,
+                      onGuideError: ((String) -> Void)? = nil) async throws -> Route {
+        var guide = guide
+        let km = CLLocation(latitude: a.latitude, longitude: a.longitude)
+            .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude)) / 1000
+        if km <= directMaxKm {
+            do { return try await leg(from: a, to: b, profile: profile) }
+            catch let f as Failure where f.isTooLong {}
+        }
+        // Ohne bekannte Route: Leitweg über Land holen, falls ein Schlüssel hinterlegt ist.
+        if guide == nil, let key = OpenRouteService.key {
+            progress?(0, 0)
+            do { guide = try await OpenRouteService.guide(from: a, to: b, profile: profile, key: key) }
+            catch { onGuideError?(error.localizedDescription) }
+        }
+        // Auf dem Leitweg in Stücke von etwa `legKm` Wegstrecke, sonst nach Luftlinie.
+        let n = max(2, Int(((guide.map { $0.length / 1000 * 0.8 } ?? km) / legKm).rounded(.up)))
+        var vias = [a]
+        for i in 1..<n {
+            let t = Double(i) / Double(n)
+            if let guide, let last = guide.points.last {
+                let p = guide.points.first { $0.dist >= guide.length * t } ?? last
+                vias.append(p.coordinate)
+            } else {
+                vias.append(.init(latitude: a.latitude + (b.latitude - a.latitude) * t,
+                                  longitude: a.longitude + (b.longitude - a.longitude) * t))
+            }
+        }
+        vias.append(b)
+
+        var legs: [Route] = []
+        var current = a
+        for i in 0..<n {
+            progress?(i + 1, n)
+            let (part, end) = try await span(from: current, to: vias[i + 1], fixedEnd: i == n - 1, profile: profile, depth: 0)
+            legs += part
+            current = end
+        }
+        return join(legs, profile: profile)
+    }
+
+    static let nudgeKm: [Double] = [3, -3, 8, -8, 15, -15, 30, -30, 60, -60, 100, -100, 150, -150]
+
+    /// Punkt `b` quer zur Richtung a→b um `km` versetzen.
+    private static func offsetAcross(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D, km: Double) -> CLLocationCoordinate2D {
+        let k = cos(a.latitude * .pi / 180)
+        let dx = (b.longitude - a.longitude) * k, dy = b.latitude - a.latitude
+        let len = max(hypot(dx, dy), 1e-9), deg = km / 111
+        return .init(latitude: b.latitude + dx / len * deg, longitude: b.longitude - dy / len * deg / k)
+    }
+
+    /// Strecke a→b, notfalls in Stücken: Ist sie dem Server zu lang, wird sie halbiert (bis zu 4-mal);
+    /// findet er b nicht (Meer, Sperrgebiet) und darf b sich bewegen, wird b seitlich versetzt.
+    /// Liefert die Teilstücke und den tatsächlich erreichten Endpunkt.
+    private static func span(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D, fixedEnd: Bool,
+                             profile: RouteProfile, depth: Int) async throws -> ([Route], CLLocationCoordinate2D) {
+        let candidates = [b] + (fixedEnd ? [] : nudgeKm.map { offsetAcross(a, b, km: $0) })
+        for (ci, c) in candidates.enumerated() {
+            do {
+                return ([try await leg(from: a, to: c, profile: profile)], c)
+            } catch let f as Failure {
+                if f.isUnroutable && ci < candidates.count - 1 { continue }
+                guard f.isTooLong && depth < 4 else {
+                    if f.isUnroutable && !fixedEnd {
+                        throw Failure(message: "Keine Route gefunden: Ein automatischer Zwischenpunkt liegt ungünstig (z. B. im Meer)."
+                                      + (OpenRouteService.key == nil ? " Mit einem Schlüssel für openrouteservice (Profil-Menü) folgen die Zwischenpunkte einem Weg über Land." : ""))
+                    }
+                    throw f
+                }
+                let mid = CLLocationCoordinate2D(latitude: (a.latitude + c.latitude) / 2, longitude: (a.longitude + c.longitude) / 2)
+                let (left, end) = try await span(from: a, to: mid, fixedEnd: false, profile: profile, depth: depth + 1)
+                let (right, end2) = try await span(from: end, to: c, fixedEnd: fixedEnd, profile: profile, depth: depth + 1)
+                return (left + right, end2)
+            }
+        }
+        throw Failure(message: "Keine Route gefunden.")
+    }
+
+    /// Teilstücke zu einer Route zusammensetzen.
+    private static func join(_ legs: [Route], profile: RouteProfile) -> Route {
+        var points: [Route.Point] = [], segments: [Route.Segment] = []
+        var dist = 0.0, ascent = 0.0, duration = 0.0
+        for (li, leg) in legs.enumerated() {
+            for (i, p) in leg.points.enumerated() where !(li > 0 && i == 0) {
+                points.append(.init(lat: p.lat, lon: p.lon, ele: p.ele, dist: p.dist + dist, ascent: p.ascent + ascent))
+            }
+            for g in leg.segments {
+                if let last = segments.last, last.surface == g.surface, last.traffic == g.traffic {
+                    segments[segments.count - 1] = .init(from: last.from, to: g.to + dist, surface: g.surface, traffic: g.traffic)
+                } else {
+                    segments.append(.init(from: g.from + dist, to: g.to + dist, surface: g.surface, traffic: g.traffic))
+                }
+            }
+            dist += leg.length; ascent += leg.ascent; duration += leg.duration
+        }
+        return Route(profile: profile, points: points, segments: segments, duration: duration, legs: legs.count)
+    }
+
+    /// Wie `legOnce`; ist der Server ausgelastet, nach 4, 8, 16 s erneut versuchen.
+    /// Auf dem Main Actor, damit der Mindestabstand zwischen Anfragen sicher gezählt wird.
+    @MainActor static func leg(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D,
+                    profile: RouteProfile) async throws -> Route {
+        var wait = 4.0
+        while true {
+            // Mindestens 2 s zwischen zwei Anfragen, damit der öffentliche Server nicht bremst.
+            let gap = lastRequest.addingTimeInterval(2).timeIntervalSinceNow
+            if gap > 0 { try await Task.sleep(for: .seconds(gap)) }
+            lastRequest = .now
+            do { return try await legOnce(from: a, to: b, profile: profile) }
+            catch let f as Failure where f.isBusy && wait <= 16 {}
+            try await Task.sleep(for: .seconds(wait))
+            wait *= 2
+        }
+    }
+
+    /// Eine Anfrage an brouter.de.
+    static func legOnce(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D,
+                        profile: RouteProfile) async throws -> Route {
         var c = URLComponents(string: "https://brouter.de/brouter")!
         c.queryItems = [
             .init(name: "lonlats", value: "\(a.longitude),\(a.latitude)|\(b.longitude),\(b.latitude)"),

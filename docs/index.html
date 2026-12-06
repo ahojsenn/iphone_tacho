@@ -127,6 +127,14 @@
   #rideGo { border:0; border-radius:12px; padding:11px; font-size:17px; font-weight:700; background:var(--orange); color:#0b1522; }
   .compare { display:flex; flex-direction:column; gap:3px; font-size:12px; font-variant-numeric:tabular-nums; }
   .compare button:disabled { opacity:.75; }
+  .stages { display:flex; flex-direction:column; gap:2px; }
+  .stages button { display:flex; gap:12px; align-items:center; background:none; border:0; color:inherit;
+                   font:inherit; font-size:14px; padding:4px 0; text-align:left; cursor:pointer; font-variant-numeric:tabular-nums; }
+  .stages .name { flex:1; }
+  .stages .num, .stageMark { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px;
+                   border-radius:50%; background:#fff; color:#222; font-size:12px; font-weight:700; }
+  .stageMark { border:2px solid #333; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  .swatch { display:inline-block; width:16px; height:4px; border-radius:2px; }
   .compare button { display:flex; gap:8px; align-items:center; background:none; border:0; padding:2px 0; text-align:left; }
   .compare .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .compare .cars { min-width:88px; text-align:right; }
@@ -347,6 +355,14 @@ const emptyLine = { type: "Feature", geometry: { type: "LineString", coordinates
 map.on("load", () => {
   map.addSource("route", { type: "geojson", data: emptyLine });
   map.addSource("track", { type: "geojson", data: emptyLine });
+  map.addSource("alts", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addSource("pending", { type: "geojson", data: emptyLine });
+  map.addLayer({ id: "pending", type: "line", source: "pending",
+    paint: { "line-color": "#333", "line-opacity": 0.6, "line-width": 3, "line-dasharray": [2, 2] } });
+  map.addLayer({ id: "alts", type: "line", source: "alts",
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": ["get", "color"], "line-opacity": 0.6, "line-width": 4 } });
+  map.addLayer({ id: "alts-hit", type: "line", source: "alts", paint: { "line-color": "#000", "line-opacity": 0, "line-width": 22 } });
   map.addLayer({ id: "route", type: "line", source: "route",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: { "line-color": "#7340e6", "line-opacity": 0.75, "line-width": 7 } });
@@ -355,6 +371,15 @@ map.on("load", () => {
     paint: { "line-color": "#ff8a1f", "line-opacity": 0.85, "line-width": 5 } });
   redrawTrack();
   showRoute();
+  // Tipp auf eine verglichene Route wählt deren Profil.
+  map.on("click", "alts-hit", (e) => {
+    if (mode !== "plan" || !e.features.length) return;
+    plan.profile = e.features[0].properties.profile;
+    savePlan();
+    calculate();
+  });
+  map.on("mouseenter", "alts-hit", () => (map.getCanvas().style.cursor = "pointer"));
+  map.on("mouseleave", "alts-hit", () => (map.getCanvas().style.cursor = ""));
 });
 
 function setStyle(id) {
@@ -600,14 +625,16 @@ $("newTrack").addEventListener("click", () => {
 // =====================================================================
 // Routen: Belag, Verkehr, BRouter
 // =====================================================================
+// Jedes Profil hat eine eigene Linienfarbe, damit sich verglichene Routen auf der Karte unterscheiden.
 const PROFILES = [
-  { id: "trekking", name: "Trekking" },
-  { id: "fastbike", name: "Schnell (Rennrad)" },
-  { id: "fastbike-lowtraffic", name: "Schnell & autoarm" },
-  { id: "safety", name: "Ruhig & sicher" },
-  { id: "gravel", name: "Gravel" },
+  { id: "trekking", name: "Trekking", color: "#7340e6" },
+  { id: "fastbike", name: "Schnell (Rennrad)", color: "#1f6fd1" },
+  { id: "fastbike-lowtraffic", name: "Schnell & autoarm", color: "#0f9e86" },
+  { id: "safety", name: "Ruhig & sicher", color: "#d63384" },
+  { id: "gravel", name: "Gravel", color: "#9a5b1f" },
 ];
-const profileName = (id) => (PROFILES.find((p) => p.id === id) || PROFILES[0]).name;
+const profileOf = (id) => PROFILES.find((p) => p.id === id) || PROFILES[0];
+const profileName = (id) => profileOf(id).name;
 
 const SURFACES = {
   asphalt: { name: "Asphalt", color: "#5a616b" },
@@ -664,8 +691,157 @@ function brouterMessage(text) {
   return text.trim() || "Keine Antwort vom Routenserver.";
 }
 
-/** Route über den öffentlichen Server brouter.de, mit Höhen, Belag und Verkehr je Abschnitt. */
-async function fetchRoute(from, to, profile) {
+const LEG_KM = 80;          // Teilstücke von höchstens etwa so viel Luftlinie
+const DIRECT_MAX_KM = 120;  // bis hierhin erst am Stück versuchen
+// Seitliches Versetzen eines Zwischenpunkts, der z. B. im Meer liegt (Biskaya: bis weit über 100 km).
+const NUDGE_KM = [3, -3, 8, -8, 15, -15, 30, -30, 60, -60, 100, -100, 150, -150];
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+const isTooLong = (e) => /zu lang/.test(e.message);
+const isUnroutable = (e) => /Keine Route|außerhalb/.test(e.message);
+
+// --- Leitweg für lange Strecken: openrouteservice (eigener, kostenloser Schlüssel nötig) ---
+let orsKey = store.get("tacho.orsKey", "");
+
+/**
+ * Weg über Land von Start nach Ziel (Fähren gemieden), nur als Vorlage für die Zwischenpunkte.
+ * Liefert ein routenähnliches Objekt { points: [{lat, lon, dist}] }.
+ */
+async function orsGuide(from, to, profile) {
+  const ors = /fastbike/.test(profile) ? "cycling-road" : profile === "gravel" ? "cycling-mountain" : "cycling-regular";
+  let res;
+  try {
+    res = await fetch(`https://api.heigit.org/openrouteservice/v2/directions/${ors}/geojson`, {
+      method: "POST",
+      headers: { "Authorization": orsKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ coordinates: [[from.lon, from.lat], [to.lon, to.lat]],
+                             options: { avoid_features: ["ferries"] }, instructions: false }),
+    });
+  } catch { throw new Error("Keine Verbindung zu openrouteservice."); }
+  const json = await res.json().catch(() => ({}));
+  const f = json.features && json.features[0];
+  if (!res.ok || !f) {
+    const msg = (json.error && (json.error.message || json.error)) || res.statusText;
+    if (res.status === 401 || res.status === 403) throw new Error("openrouteservice: Schlüssel ungültig.");
+    if (res.status === 429) throw new Error("openrouteservice: Tageskontingent erschöpft.");
+    throw new Error("openrouteservice: " + msg);
+  }
+  const points = [];
+  let dist = 0;
+  for (const c of f.geometry.coordinates) {
+    const q = { lat: c[1], lon: c[0] };
+    if (points.length) dist += distance(points[points.length - 1], q);
+    points.push({ ...q, dist });
+  }
+  return { points };
+}
+
+/**
+ * Route über brouter.de. Lange Strecken rechnet der öffentliche Server nicht in 7 s:
+ * dann in Teilstücken von etwa LEG_KM Luftlinie, nacheinander, und zusammengesetzt.
+ * Die Zwischenpunkte liegen auf einer schon bekannten Route (guide), sonst auf der Luftlinie.
+ */
+async function fetchRoute(from, to, profile, onProgress, guide) {
+  const km = distance(from, to) / 1000;
+  if (km <= DIRECT_MAX_KM) {
+    try { return await fetchLeg(from, to, profile); }
+    catch (e) { if (!isTooLong(e)) throw e; }
+  }
+  // Ohne bekannte Route: Leitweg über Land holen, falls ein Schlüssel hinterlegt ist.
+  if (!guide && orsKey) {
+    if (onProgress) onProgress(0, 0);
+    try { guide = await orsGuide(from, to, profile); }
+    catch (e) { console.warn(e.message); orsWarning = e.message; }
+  }
+  // Auf dem Leitweg in Stücke von etwa LEG_KM Wegstrecke, sonst nach Luftlinie.
+  const n = Math.max(2, Math.ceil((guide ? routeLength(guide) / 1000 * 0.8 : km) / LEG_KM));
+  const vias = [from];
+  for (let i = 1; i < n; i++) {
+    if (guide) {
+      const d = routeLength(guide) * i / n;
+      const pt = guide.points.find((q) => q.dist >= d) || guide.points[guide.points.length - 1];
+      vias.push({ lat: pt.lat, lon: pt.lon });
+    } else {
+      vias.push({ lat: from.lat + (to.lat - from.lat) * i / n, lon: from.lon + (to.lon - from.lon) * i / n });
+    }
+  }
+  vias.push(to);
+
+  const legs = [];
+  let cur = from;
+  for (let i = 0; i < n; i++) {
+    if (onProgress) onProgress(i + 1, n);
+    const res = await fetchSpan(cur, vias[i + 1], i === n - 1, profile, 0);
+    legs.push(...res.legs);
+    cur = res.end;
+  }
+  return joinLegs(legs, profile);
+}
+
+/** Punkt b quer zur Richtung a→b um km versetzen. */
+function offsetAcross(a, b, km) {
+  const k = Math.cos(a.lat * Math.PI / 180);
+  const dx = (b.lon - a.lon) * k, dy = b.lat - a.lat, len = Math.hypot(dx, dy) || 1;
+  const deg = km / 111;
+  return { lat: b.lat + (dx / len) * deg, lon: b.lon + (-dy / len) * deg / k };
+}
+
+/**
+ * Strecke a→b, notfalls in Stücken: Ist sie dem Server zu lang, wird sie halbiert (bis zu 4-mal);
+ * findet er b nicht (Meer, Sperrgebiet) und darf b sich bewegen, wird b seitlich versetzt.
+ * Liefert die Teilstücke und den tatsächlich erreichten Endpunkt.
+ */
+async function fetchSpan(a, b, fixedEnd, profile, depth) {
+  const candidates = [b, ...(fixedEnd ? [] : NUDGE_KM.map((km) => offsetAcross(a, b, km)))];
+  for (const c of candidates) {
+    try { return { legs: [await fetchLeg(a, c, profile)], end: c }; }
+    catch (e) {
+      if (isUnroutable(e) && c !== candidates[candidates.length - 1]) continue;
+      if (!isTooLong(e) || depth >= 4) throw isUnroutable(e) && !fixedEnd
+        ? new Error("Keine Route gefunden: Ein automatischer Zwischenpunkt liegt ungünstig (z. B. im Meer)."
+            + (orsKey ? "" : " Mit einem Schlüssel für openrouteservice (Profil-Menü) folgen die Zwischenpunkte einem Weg über Land.")) : e;
+      const mid = { lat: (a.lat + c.lat) / 2, lon: (a.lon + c.lon) / 2 };
+      const left = await fetchSpan(a, mid, false, profile, depth + 1);
+      const right = await fetchSpan(left.end, c, fixedEnd, profile, depth + 1);
+      return { legs: [...left.legs, ...right.legs], end: right.end };
+    }
+  }
+}
+
+/** Teilstücke zu einer Route zusammensetzen (Strecke, Höhenmeter, Abschnitte, Zeit). */
+function joinLegs(legs, profile) {
+  const points = [], segments = [];
+  let dist = 0, ascent = 0, duration = 0;
+  legs.forEach((leg, li) => {
+    leg.points.forEach((q, i) => {
+      if (li && i === 0) return;   // Anfang = Ende des vorigen Teilstücks
+      points.push({ ...q, dist: q.dist + dist, ascent: q.ascent + ascent });
+    });
+    for (const g of leg.segments) {
+      const prev = segments[segments.length - 1], from = g.from + dist, to = g.to + dist;
+      if (prev && prev.surface === g.surface && prev.traffic === g.traffic) prev.to = to;
+      else segments.push({ ...g, from, to });
+    }
+    dist += routeLength(leg); ascent += routeAscent(leg); duration += leg.duration;
+  });
+  return { id: Date.now() + Math.random(), profile, points, segments, duration, legs: legs.length };
+}
+
+/** Wie fetchLegOnce; ist der Server ausgelastet, nach 4, 8, 16 s erneut versuchen. */
+let lastRequestAt = 0;
+async function fetchLeg(from, to, profile) {
+  for (let wait = 4000; ; wait *= 2) {
+    // Mindestens 2 s zwischen zwei Anfragen, damit der öffentliche Server nicht bremst.
+    const gap = lastRequestAt + 2000 - Date.now();
+    if (gap > 0) await sleep(gap);
+    lastRequestAt = Date.now();
+    try { return await fetchLegOnce(from, to, profile); }
+    catch (e) { if (!/ausgelastet/.test(e.message) || wait > 16000) throw e; }
+    await sleep(wait);
+  }
+}
+
+/** Eine Anfrage an brouter.de, mit Höhen, Belag und Verkehr je Abschnitt. */
+async function fetchLegOnce(from, to, profile) {
   const url = `https://brouter.de/brouter?lonlats=${from.lon},${from.lat}|${to.lon},${to.lat}`
     + `&profile=${encodeURIComponent(profile)}&alternativeidx=0&format=geojson`;
   let text;
@@ -731,13 +907,37 @@ function locate(r, here) {
 // Planer: Start, Ziel, Profil, Route, Profilvergleich
 // =====================================================================
 const PLAN_KEY = "tacho.plan.v1";
-const plan = Object.assign({ start: null, dest: null, profile: "trekking", route: null }, store.get(PLAN_KEY, {}));
+const plan = Object.assign({ start: null, dest: null, profile: "trekking", route: null, stageKm: 0 }, store.get(PLAN_KEY, {}));
+let progress = null;   // { i, n } während einer Berechnung in Teilstücken
+let orsWarning = null; // Hinweis, falls der Leitweg über openrouteservice nicht geklappt hat
+const STAGES = [
+  { km: 0, name: "Keine Etappen" },
+  { km: 75, name: "Halbtagesetappen", sub: "≈ 75 km" },
+  { km: 150, name: "Tagesetappen", sub: "≈ 150 km" },
+];
+
+/** Route in Etappen von etwa stageKm aufteilen; die letzte darf bis zu einem Drittel länger sein. */
+function stagesOf(r, stageKm) {
+  if (!r || !stageKm) return [];
+  const L = routeLength(r), step = stageKm * 1000;
+  if (L <= step * 1.33) return [];
+  const n = Math.max(2, Math.round(L / step)), out = [];
+  let prev = r.points[0];
+  for (let i = 1; i <= n; i++) {
+    const d = L * i / n;
+    const end = i === n ? r.points[r.points.length - 1] : r.points.find((q) => q.dist >= d);
+    out.push({ n: i, from: prev, to: end, km: (end.dist - prev.dist) / 1000, ascent: end.ascent - prev.ascent,
+               duration: r.duration * (end.dist - prev.dist) / L });
+    prev = end;
+  }
+  return out;
+}
 let calculating = false, planError = null, comparing = false;
 let comparisons = {}, compareErrors = {}, compKey = null, calcToken = 0, compToken = 0;
 let summaryOpen = store.get("tacho.summaryOpen", false);   // Details der Übersicht ausgeklappt
 
 function savePlan() {
-  store.set(PLAN_KEY, { start: plan.start, dest: plan.dest, profile: plan.profile, route: plan.route });
+  store.set(PLAN_KEY, { start: plan.start, dest: plan.dest, profile: plan.profile, route: plan.route, stageKm: plan.stageKm });
 }
 const myPosition = () => (lastFix ? { name: "Meine Position", lat: lastFix.lat, lon: lastFix.lon } : null);
 
@@ -756,9 +956,16 @@ async function calculate() {
   const cached = comparisons[plan.profile];
   if (cached) { plan.route = cached; calculating = false; savePlan(); renderPlan(); showRoute(true); return; }
   const token = ++calcToken, profile = plan.profile;
-  calculating = true; renderPlan();
+  calculating = true; orsWarning = null; renderPlan();
+  // Schon während der Berechnung das Gebiet zwischen Start und Ziel zeigen.
+  showPending(from, plan.dest);
+  if (mode === "plan") fitPoints([[from.lon, from.lat], [plan.dest.lon, plan.dest.lat]], 15);
   try {
-    const r = await fetchRoute(from, plan.dest, profile);
+    const guide = Object.values(comparisons)[0];
+    const r = await fetchRoute(from, plan.dest, profile, (i, n) => {
+      if (token !== calcToken) return;
+      progress = { i, n }; renderPlan();
+    }, guide);
     if (token !== calcToken) return;
     comparisons[profile] = r;
     plan.route = r;
@@ -767,7 +974,8 @@ async function calculate() {
     if (token !== calcToken) return;
     planError = e.message;
   }
-  calculating = false;
+  calculating = false; progress = null;
+  showPending(null);
   renderPlan();
   // Erst nach dem Zeichnen der Übersicht einpassen, damit sie die Route nicht verdeckt.
   if (!planError) showRoute(true);
@@ -784,7 +992,10 @@ async function compareAll() {
     while (calculating) await new Promise((r) => setTimeout(r, 300));
     if (token !== compToken) return;
     if (comparisons[p.id]) continue;
-    try { comparisons[p.id] = await fetchRoute(from, plan.dest, p.id); }
+    try {
+      comparisons[p.id] = await fetchRoute(from, plan.dest, p.id, null, plan.route || Object.values(comparisons)[0]);
+      showAlternatives();
+    }
     catch (e) { if (token !== compToken) return; compareErrors[p.id] = e.message; }
     if (token !== compToken) return;
     renderPlan();
@@ -797,6 +1008,7 @@ function clearPlan() {
   calcToken++; compToken++;
   Object.assign(plan, { start: null, dest: null, route: null });
   comparisons = {}; compareErrors = {}; compKey = null; calculating = false; comparing = false; planError = null;
+  showPending(null);
   savePlan(); showRoute(); renderPlan(); renderRideInfo();
 }
 
@@ -804,6 +1016,11 @@ function setWaypoint(role, wp) {
   if (role === "start") plan.start = wp; else plan.dest = wp;
   savePlan();
   showMarkers();
+  // Nur ein Punkt bekannt: gleich dorthin, damit man sieht, wo gesucht wurde.
+  const other = role === "start" ? plan.dest : plan.start || myPosition();
+  if (wp && !other && mode === "plan") {
+    map.flyTo({ center: [wp.lon, wp.lat], zoom: 13, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
+  }
   calculate();
 }
 
@@ -816,20 +1033,62 @@ function showMarkers() {
   if (plan.dest) destMarker.setLngLat([plan.dest.lon, plan.dest.lat]).addTo(map); else destMarker.remove();
 }
 
-function showRoute(fit) {
-  showMarkers();
-  const src = map.getSource && map.getSource("route");
-  if (!src) return;
-  const coords = plan.route ? plan.route.points.map((p) => [p.lon, p.lat]) : [];
-  src.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } });
-  if (fit && mode === "plan" && coords.length > 1) fitRoute();
+const lineOf = (r) => ({ type: "Feature", properties: { profile: r.profile, color: profileOf(r.profile).color },
+  geometry: { type: "LineString", coordinates: r.points.map((p) => [p.lon, p.lat]) } });
+
+let stageMarkers = [];
+function showStages() {
+  stageMarkers.forEach((m) => m.remove());
+  stageMarkers = [];
+  if (mode !== "plan" || !plan.route) return;
+  for (const st of stagesOf(plan.route, plan.stageKm).slice(0, -1)) {
+    const el = document.createElement("div");
+    el.className = "stageMark";
+    el.textContent = st.n;
+    el.title = `Ende Etappe ${st.n}`;
+    stageMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([st.to.lon, st.to.lat]).addTo(map));
+  }
 }
 
-/** Beim Planen die ganze Route ins Bild holen, frei von den Bedienfeldern oben und unten. */
+function showRoute(fit) {
+  showMarkers();
+  showStages();
+  const src = map.getSource && map.getSource("route");
+  if (!src) return;
+  src.setData(plan.route ? lineOf(plan.route) : emptyLine);
+  if (plan.route) map.setPaintProperty("route", "line-color", profileOf(plan.route.profile).color);
+  showAlternatives();
+  if (fit && mode === "plan" && plan.route) fitRoute();
+}
+
+/** Beim Planen: die übrigen verglichenen Routen dünner unter der gewählten. */
+function showAlternatives() {
+  const src = map.getSource && map.getSource("alts");
+  if (!src) return;
+  const alts = mode === "plan" && plan.route
+    ? PROFILES.filter((p) => p.id !== plan.route.profile && comparisons[p.id]).map((p) => lineOf(comparisons[p.id])) : [];
+  src.setData({ type: "FeatureCollection", features: alts });
+}
+
+/** Gestrichelte Luftlinie zwischen Start und Ziel, solange die Route berechnet wird. */
+function showPending(from, to) {
+  const src = map.getSource && map.getSource("pending");
+  if (!src) return;
+  src.setData(from && to ? { type: "Feature", properties: {}, geometry: { type: "LineString",
+    coordinates: [[from.lon, from.lat], [to.lon, to.lat]] } } : emptyLine);
+}
+
+/** Beim Planen die ganze Route (samt verglichenen) ins Bild holen, frei von den Bedienfeldern. */
 function fitRoute() {
   if (!plan.route) return;
+  const pts = [plan.route, ...Object.values(comparisons)].flatMap((r) => r.points.map((p) => [p.lon, p.lat]));
+  fitPoints(pts, 17);
+}
+
+/** Punkte ins Bild holen, frei von den Bedienfeldern oben und unten (bzw. rechts im Querformat). */
+function fitPoints(pts, maxZoom) {
   const b = new maplibregl.LngLatBounds();
-  plan.route.points.forEach((p) => b.extend([p.lon, p.lat]));
+  pts.forEach((p) => b.extend(p));
   requestAnimationFrame(() => {
     const h = map.getContainer().clientHeight, w = map.getContainer().clientWidth;
     const sum = $("summary").getBoundingClientRect(), sumBeside = !$("summary").hidden && sum.left > w / 2 && sum.top < h / 2;
@@ -839,7 +1098,7 @@ function fitRoute() {
     if (top + bottom > h - 80) { const k = (h - 80) / (top + bottom); top *= k; bottom *= k; }
     if (left + right > w - 80) { const k = (w - 80) / (left + right); left *= k; right *= k; }
     map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
-    map.fitBounds(b, { padding: { top, bottom, left, right }, bearing: 0, duration: 700, maxZoom: 17 });
+    map.fitBounds(b, { padding: { top, bottom, left, right }, bearing: 0, duration: 700, maxZoom });
   });
 }
 
@@ -917,6 +1176,19 @@ $("profileBtn").addEventListener("click", () => openMenu($("profileBtn"), [
   }),
   "-",
   { label: comparing ? "Vergleiche …" : "Alle Profile vergleichen", disabled: !plan.dest || comparing, action: compareAll },
+  "-",
+  ...STAGES.map((st) => ({ label: st.name, sub: st.sub, checked: st.km === (plan.stageKm || 0),
+    action: () => { plan.stageKm = st.km; savePlan(); renderPlan(); showStages(); } })),
+  "-",
+  { label: "Grobplanung langer Strecken …", sub: "Luftlinie, Punkte von Hand setzen", action: () => { location.href = "grob.html"; } },
+  { label: "Schlüssel für lange Strecken …",
+    sub: orsKey ? "openrouteservice: hinterlegt" : "openrouteservice: kein Schlüssel",
+    action: () => {
+      const k = prompt("Schlüssel (API-Key) von openrouteservice.org für lange Strecken.\nBleibt nur in diesem Browser gespeichert. Leer lassen zum Entfernen.", orsKey);
+      if (k === null) return;
+      orsKey = k.trim();
+      store.set("tacho.orsKey", orsKey);
+    } },
 ]));
 
 // =====================================================================
@@ -1053,7 +1325,10 @@ function renderPlan() {
   sum.hidden = mode !== "plan" || !(plan.route || calculating || planError);
   if (sum.hidden) return;
   let html = "";
-  if (calculating) html += "<div>⏳ Route wird berechnet …</div>";
+  if (calculating) html += progress
+    ? (progress.n ? `<div>⏳ Lange Strecke: Teilstück ${progress.i} von ${progress.n} wird berechnet …</div>`
+                  : "<div>⏳ Lange Strecke: Weg über Land wird gesucht …</div>")
+    : "<div>⏳ Route wird berechnet …</div>";
   else if (planError) html += `<div class="warn">⚠︎ ${esc(planError)}</div>` + (plan.dest ? '<div><button class="btn" id="retry">Erneut versuchen</button></div>' : "");
   const r = plan.route;
   if (r && !calculating) {
@@ -1082,13 +1357,21 @@ function renderPlan() {
               <span class="warn">${esc(shortError(compareErrors[p.id]))}</span></button>`;
             const cc = routeCars(c);
             return `<button data-profile="${p.id}"><span>${p.id === plan.profile ? "◉" : "○"}</span>
-              <span class="name">${esc(p.name)}</span><span>${fmtKm(routeLength(c))}</span><span>↑ ${Math.round(routeAscent(c))}</span>
+              <i class="swatch" style="background:${p.color}"></i><span class="name">${esc(p.name)}</span><span>${fmtKm(routeLength(c))}</span><span>↑ ${Math.round(routeAscent(c))}</span>
               <span class="cars"><i class="dotc" style="background:${TRAFFIC[trafficLevel(cc)].color}"></i> ${fmtCars(cc)}</span></button>`;
           }).join("") + "</div>";
       } else {
         html += `<div style="font-size:12px;opacity:.75">Vergleich${comparing ? " läuft …" : `: ${Object.keys(comparisons).length} von ${tried.length} Profilen berechnet`} – unter „Details“</div>`;
       }
     }
+    const stages = stagesOf(r, plan.stageKm);
+    if (stages.length) {
+      html += `<div class="stages"><div style="opacity:.7;font-weight:600">${stages.length} ${plan.stageKm < 100 ? "Halbtages" : "Tages"}etappen</div>` +
+        stages.map((st) => `<button data-stage="${st.n}"><span class="num">${st.n}</span>
+          <span class="name">${fmtKm(st.km * 1000)}</span><span>↑ ${Math.round(st.ascent)} m</span><span>${fmtDur(st.duration)}</span></button>`).join("") + "</div>";
+    }
+    if (r.legs > 1) html += `<div style="font-size:12px;opacity:.6">In ${r.legs} Teilstücken berechnet (Strecke zu lang für eine Anfrage).</div>`;
+    if (orsWarning) html += `<div class="warn" style="font-size:12px">Leitweg: ${esc(orsWarning)}</div>`;
     html += '<button id="rideGo">🚲 Losfahren</button>';
   }
   sum.innerHTML = html;
@@ -1103,6 +1386,10 @@ function renderPlan() {
     renderPlan();
     fitRoute();
   });
+  sum.querySelectorAll("[data-stage]").forEach((b) => b.addEventListener("click", () => {
+    const st = stagesOf(plan.route, plan.stageKm)[b.dataset.stage - 1];
+    if (st) fitPoints(plan.route.points.filter((q) => q.dist >= st.from.dist && q.dist <= st.to.dist).map((q) => [q.lon, q.lat]), 17);
+  }));
   sum.querySelectorAll("[data-profile]").forEach((b) => b.addEventListener("click", () => {
     plan.profile = b.dataset.profile; savePlan(); calculate();
   }));
@@ -1157,6 +1444,8 @@ function setMode(m) {
   renderOrientation();
   renderPlan();
   renderRideInfo();
+  showAlternatives();
+  showStages();
 }
 $$("#modeSwitch button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
 $("recenter").addEventListener("click", () => setFollowing(true));

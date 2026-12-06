@@ -17,6 +17,16 @@ struct OSMMapView: UIViewRepresentable {
     var route: Route? = nil
     var start: Waypoint? = nil
     var destination: Waypoint? = nil
+    /// Beim Planen: weitere verglichene Routen, dünner unter der gewählten.
+    var alternatives: [Route] = []
+    /// Während der Berechnung: Luftlinie Start–Ziel; die Karte zeigt sofort dieses Gebiet.
+    var pending: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)? = nil
+    /// Tipp auf eine verglichene Route.
+    var onSelectProfile: ((RouteProfile) -> Void)? = nil
+    /// Etappenziele (ohne das Ziel selbst), nummeriert ab 1.
+    var stageEnds: [CLLocationCoordinate2D] = []
+    /// Diese Punkte ins Bild holen (z. B. eine angetippte Etappe); neue `id` = neuer Auftrag.
+    var focus: FocusRequest? = nil
     /// Beim Planen: neue Routen ganz ins Bild holen.
     var fitRoute = false
     /// Freizuhaltender Rand oben/unten (Punkte) für Bedienfelder über der Karte.
@@ -52,7 +62,8 @@ struct OSMMapView: UIViewRepresentable {
         pan.maximumNumberOfTouches = 1
         let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.userPinched(_:)))
         let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.longPressed(_:)))
-        for g in [pan, pinch, press] as [UIGestureRecognizer] {
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
+        for g in [pan, pinch, press, tap] as [UIGestureRecognizer] {
             g.delegate = context.coordinator
             mapView.addGestureRecognizer(g)
         }
@@ -64,8 +75,13 @@ struct OSMMapView: UIViewRepresentable {
         c.apply(style: style, to: mapView)
         c.updateTrack(on: mapView, points: track)
         c.onLongPress = onLongPress
+        c.onSelectProfile = onSelectProfile
+        c.updateAlternatives(on: mapView, routes: fitRoute ? alternatives : [])
+        c.updatePending(on: mapView, pending: fitRoute ? pending : nil, insets: fitInsets)
         c.updateRoute(on: mapView, route: route, fit: fitRoute, insets: fitInsets)
         c.updateWaypoints(on: mapView, start: start, destination: destination)
+        c.updateStages(on: mapView, ends: fitRoute ? stageEnds : [])
+        c.updateFocus(on: mapView, focus: fitRoute ? focus : nil, insets: fitInsets)
         c.follow(on: mapView, center: following ? center : nil, heading: heading)
     }
 
@@ -160,6 +176,95 @@ struct OSMMapView: UIViewRepresentable {
         private var routeLine: RouteLine?
         private var routeID: UUID?
         private var fittedKey: String?
+        var onSelectProfile: ((RouteProfile) -> Void)?
+
+        // MARK: Verglichene Routen
+
+        private var altLines: [RouteLine] = []
+
+        func updateAlternatives(on mapView: MKMapView, routes: [Route]) {
+            guard routes.map(\.id) != altLines.map(\.routeID) else { return }
+            mapView.removeOverlays(altLines)
+            altLines = routes.filter { $0.points.count > 1 }.map { r in
+                let coords = r.points.map(\.coordinate)
+                let line = RouteLine(coordinates: coords, count: coords.count)
+                line.profile = r.profile
+                line.routeID = r.id
+                line.isAlternative = true
+                return line
+            }
+            // Unter der gewählten Route: direkt über die Kacheln.
+            for line in altLines {
+                if let tileOverlay { mapView.insertOverlay(line, above: tileOverlay) } else { mapView.addOverlay(line, level: .aboveLabels) }
+            }
+        }
+
+        /// Tipp nahe einer verglichenen Route wählt deren Profil.
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard let mapView = g.view as? MKMapView, let onSelectProfile, !altLines.isEmpty else { return }
+            let p = g.location(in: mapView)
+            var best: (RouteProfile, CGFloat)?
+            for line in altLines {
+                let pts = line.points()
+                var prev: CGPoint?
+                for i in stride(from: 0, to: line.pointCount, by: 1) {
+                    let q = mapView.convert(pts[i].coordinate, toPointTo: mapView)
+                    if let a = prev {
+                        let d = Self.distance(p, a, q)
+                        if d < (best?.1 ?? 22) { best = (line.profile, d) }
+                    }
+                    prev = q
+                }
+            }
+            if let best { onSelectProfile(best.0) }
+        }
+
+        /// Abstand eines Punkts von einer Strecke (Bildschirmpunkte).
+        private static func distance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+            let dx = b.x - a.x, dy = b.y - a.y
+            let len2 = dx * dx + dy * dy
+            let t = len2 > 0 ? max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0
+            return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+        }
+
+        // MARK: Laufende Berechnung
+
+        private var pendingLine: PendingLine?
+        private var pendingKey: String?
+
+        func updatePending(on mapView: MKMapView, pending: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?, insets: UIEdgeInsets) {
+            let key = pending.map { String(format: "%.5f,%.5f>%.5f,%.5f", $0.from.latitude, $0.from.longitude, $0.to.latitude, $0.to.longitude) }
+            guard key != pendingKey else { return }
+            pendingKey = key
+            if let pendingLine { mapView.removeOverlay(pendingLine) }
+            pendingLine = nil
+            guard let pending else { return }
+            var coords = [pending.from, pending.to]
+            let line = PendingLine(coordinates: &coords, count: 2)
+            mapView.addOverlay(line, level: .aboveLabels)
+            pendingLine = line
+            // Gleich das Gebiet zwischen Start und Ziel zeigen, nicht erst nach der Antwort des Servers.
+            fit(mapView, rect: line.boundingMapRect, insets: insets, minSize: 3000)
+        }
+
+        /// Rechteck ins Bild holen, frei von den Bedienfeldern; Norden oben.
+        private func fit(_ mapView: MKMapView, rect: MKMapRect, insets: UIEdgeInsets, minSize: Double = 0) {
+            guard mapView.bounds.height > 0 else { return }
+            hasCentered = true
+            lastCenter = nil
+            var rect = rect
+            // Sehr nahe Punkte nicht bis zur stärksten Vergrößerung zoomen.
+            let pts = minSize * MKMapPointsPerMeterAtLatitude(rect.origin.coordinate.latitude)
+            if rect.width < pts || rect.height < pts {
+                rect = rect.insetBy(dx: -max(0, pts - rect.width) / 2, dy: -max(0, pts - rect.height) / 2)
+            }
+            // Die Kartenansicht reicht ein Drittel der Bildschirmhöhe über den unteren Rand hinaus.
+            var padding = insets
+            padding.bottom += mapView.bounds.height / 4
+            let camera = MKMapCamera(lookingAtCenter: mapView.centerCoordinate, fromDistance: mapView.camera.centerCoordinateDistance, pitch: 0, heading: 0)
+            mapView.setCamera(camera, animated: false)
+            mapView.setVisibleMapRect(rect, edgePadding: padding, animated: true)
+        }
 
         func updateRoute(on mapView: MKMapView, route: Route?, fit: Bool, insets: UIEdgeInsets) {
             if route?.id != routeID {
@@ -169,7 +274,10 @@ struct OSMMapView: UIViewRepresentable {
                 if let route, route.points.count > 1 {
                     let coords = route.points.map(\.coordinate)
                     let line = RouteLine(coordinates: coords, count: coords.count)
-                    // Über die Kacheln, unter den Track.
+                    line.profile = route.profile
+                    line.routeID = route.id
+                    // Über die Kacheln und die verglichenen Routen, unter den Track.
+                    if let last = altLines.last { mapView.insertOverlay(line, above: last) } else
                     if let tileOverlay { mapView.insertOverlay(line, above: tileOverlay) } else { mapView.addOverlay(line, level: .aboveLabels) }
                     routeLine = line
                 }
@@ -179,14 +287,9 @@ struct OSMMapView: UIViewRepresentable {
             let key = routeID.uuidString
             guard key != fittedKey, mapView.bounds.height > 0 else { return }
             fittedKey = key
-            hasCentered = true
-            lastCenter = nil
-            // Die Kartenansicht reicht ein Drittel der Bildschirmhöhe über den unteren Rand hinaus.
-            var padding = insets
-            padding.bottom += mapView.bounds.height / 4
-            let camera = MKMapCamera(lookingAtCenter: mapView.centerCoordinate, fromDistance: mapView.camera.centerCoordinateDistance, pitch: 0, heading: 0)
-            mapView.setCamera(camera, animated: false)
-            mapView.setVisibleMapRect(routeLine.boundingMapRect, edgePadding: padding, animated: true)
+            // Samt den verglichenen Routen, damit alle Varianten zu sehen sind.
+            let rect = altLines.reduce(routeLine.boundingMapRect) { $0.union($1.boundingMapRect) }
+            self.fit(mapView, rect: rect, insets: insets)
         }
 
         private var waypointAnnotations: [WaypointAnnotation] = []
@@ -202,7 +305,47 @@ struct OSMMapView: UIViewRepresentable {
             mapView.addAnnotations(waypointAnnotations)
         }
 
+        // MARK: Etappen
+
+        private var stageAnnotations: [StageAnnotation] = []
+        private var focusID: Int?
+
+        func updateStages(on mapView: MKMapView, ends: [CLLocationCoordinate2D]) {
+            let same = ends.count == stageAnnotations.count && zip(ends, stageAnnotations).allSatisfy {
+                $0.0.latitude == $0.1.coordinate.latitude && $0.0.longitude == $0.1.coordinate.longitude
+            }
+            guard !same else { return }
+            mapView.removeAnnotations(stageAnnotations)
+            stageAnnotations = ends.enumerated().map { StageAnnotation(number: $0.offset + 1, coordinate: $0.element) }
+            mapView.addAnnotations(stageAnnotations)
+        }
+
+        func updateFocus(on mapView: MKMapView, focus: FocusRequest?, insets: UIEdgeInsets) {
+            guard let focus, focus.id != focusID, focus.coordinates.count > 1 else { return }
+            focusID = focus.id
+            var coords = focus.coordinates
+            let line = MKPolyline(coordinates: &coords, count: coords.count)
+            fit(mapView, rect: line.boundingMapRect, insets: insets, minSize: 2000)
+        }
+
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let st = annotation as? StageAnnotation {
+                let view = MKAnnotationView(annotation: st, reuseIdentifier: nil)
+                let label = UILabel(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
+                label.text = "\(st.number)"
+                label.font = .boldSystemFont(ofSize: 13)
+                label.textAlignment = .center
+                label.textColor = .black
+                label.backgroundColor = .white
+                label.layer.cornerRadius = 12
+                label.layer.borderWidth = 2
+                label.layer.borderColor = UIColor.darkGray.cgColor
+                label.clipsToBounds = true
+                view.addSubview(label)
+                view.frame = label.frame
+                view.displayPriority = .required
+                return view
+            }
             guard let wp = annotation as? WaypointAnnotation else { return nil }
             let view = MKMarkerAnnotationView(annotation: wp, reuseIdentifier: "wp")
             view.markerTintColor = wp.isStart ? .systemGreen : .systemRed
@@ -269,10 +412,17 @@ struct OSMMapView: UIViewRepresentable {
             if let layer = overlay as? TileLayer {
                 return TileRenderer(layer: layer)
             }
+            if let line = overlay as? PendingLine {
+                let r = MKPolylineRenderer(polyline: line)
+                r.strokeColor = UIColor(white: 0.2, alpha: 0.6)
+                r.lineWidth = 3
+                r.lineDashPattern = [6, 6]
+                return r
+            }
             if let line = overlay as? RouteLine {
                 let r = MKPolylineRenderer(polyline: line)
-                r.strokeColor = UIColor(red: 0.45, green: 0.25, blue: 0.9, alpha: 0.75)
-                r.lineWidth = 7
+                r.strokeColor = line.profile.uiColor.withAlphaComponent(line.isAlternative ? 0.6 : 0.8)
+                r.lineWidth = line.isAlternative ? 4 : 7
                 r.lineCap = .round
                 r.lineJoin = .round
                 return r
@@ -292,7 +442,32 @@ struct OSMMapView: UIViewRepresentable {
 
 
 /// Linie der geplanten Route (zur Unterscheidung vom gefahrenen Track).
-final class RouteLine: MKPolyline {}
+final class RouteLine: MKPolyline {
+    var profile: RouteProfile = .trekking
+    var routeID: UUID?
+    /// Verglichene, nicht gewählte Route: dünner.
+    var isAlternative = false
+}
+
+/// Auftrag an die Karte, Punkte ins Bild zu holen.
+struct FocusRequest {
+    let id: Int
+    let coordinates: [CLLocationCoordinate2D]
+}
+
+/// Nummerierter Punkt am Ende einer Etappe.
+final class StageAnnotation: NSObject, MKAnnotation {
+    let number: Int
+    let coordinate: CLLocationCoordinate2D
+    var title: String? { "Ende Etappe \(number)" }
+    init(number: Int, coordinate: CLLocationCoordinate2D) {
+        self.number = number
+        self.coordinate = coordinate
+    }
+}
+
+/// Gestrichelte Luftlinie Start–Ziel, solange die Route berechnet wird.
+final class PendingLine: MKPolyline {}
 
 /// Markierung für Start oder Ziel.
 final class WaypointAnnotation: NSObject, MKAnnotation {

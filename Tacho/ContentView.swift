@@ -12,6 +12,7 @@ struct ContentView: View {
     @AppStorage("mode") private var mode: AppMode = .ride
     @State private var searchRole: WaypointRole?
     @State private var pendingPoint: PendingPoint?
+    @State private var focus: FocusRequest?
 
     /// Karte in Fahrtrichtung drehen (sonst Norden oben). Bleibt über App-Starts erhalten.
     @AppStorage("headsUp") private var headsUp = false
@@ -39,6 +40,13 @@ struct ContentView: View {
                 OSMMapView(center: speedModel.location?.coordinate, heading: mapHeading,
                            track: track.points, style: mapStyle, following: $following,
                            route: planner.route, start: planner.start, destination: planner.destination,
+                           alternatives: planner.comparisons.values
+                               .filter { $0.profile != planner.route?.profile }
+                               .sorted { $0.profile.rawValue < $1.profile.rawValue },
+                           pending: planner.pending,
+                           onSelectProfile: { planner.profile = $0 },
+                           stageEnds: (planner.route?.stages(km: planner.stageKm) ?? []).dropLast().map(\.to.coordinate),
+                           focus: focus,
                            fitRoute: mode == .plan,
                            onLongPress: mode == .plan ? { pendingPoint = PendingPoint(coordinate: $0) } : nil)
                     .frame(width: geo.size.width, height: geo.size.height * 4 / 3)
@@ -73,7 +81,10 @@ struct ContentView: View {
                         if mode == .ride {
                             RideInfoPanel()
                         } else if planner.route != nil || planner.isCalculating || planner.errorText != nil {
-                            RouteSummaryPanel(onStart: startRide, onRetry: recalculate)
+                            RouteSummaryPanel(onStart: startRide, onRetry: recalculate) { st in
+                                let pts = planner.route?.points.filter { $0.dist >= st.from.dist && $0.dist <= st.to.dist } ?? []
+                                focus = FocusRequest(id: (focus?.id ?? 0) + 1, coordinates: pts.map(\.coordinate))
+                            }
                         }
                         Spacer(minLength: 8)
                         if !following {

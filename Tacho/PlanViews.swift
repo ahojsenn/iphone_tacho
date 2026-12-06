@@ -117,6 +117,9 @@ struct PlanPanel: View {
     @EnvironmentObject private var planner: RoutePlanner
     let currentLocation: CLLocationCoordinate2D?
     let onEdit: (WaypointRole) -> Void
+    @AppStorage(OpenRouteService.keyDefaultsName) private var orsKey = ""
+    @State private var editingKey = false
+    @State private var keyDraft = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -152,6 +155,20 @@ struct PlanPanel: View {
                         Label(planner.isComparing ? "Vergleiche …" : "Alle Profile vergleichen", systemImage: "chart.bar.xaxis")
                     }
                     .disabled(planner.destination == nil || planner.isComparing)
+                    Divider()
+                    Picker("Etappen", selection: $planner.stageKm) {
+                        Text("Keine Etappen").tag(0)
+                        Text("Halbtagesetappen (≈ 75 km)").tag(75)
+                        Text("Tagesetappen (≈ 150 km)").tag(150)
+                    }
+                    Divider()
+                    Button {
+                        keyDraft = orsKey
+                        editingKey = true
+                    } label: {
+                        Label("Schlüssel für lange Strecken …", systemImage: "key")
+                        Text(orsKey.isEmpty ? "openrouteservice: kein Schlüssel" : "openrouteservice: hinterlegt")
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Label(planner.profile.name, systemImage: "bicycle")
@@ -172,6 +189,15 @@ struct PlanPanel: View {
                 }
             }
             .font(.subheadline.weight(.semibold))
+        }
+        .alert("Schlüssel für lange Strecken", isPresented: $editingKey) {
+            TextField("API-Key", text: $keyDraft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Sichern") { orsKey = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Kostenloser Schlüssel von openrouteservice.org. Damit folgen die Zwischenpunkte langer Strecken einem Weg über Land. Leer lassen zum Entfernen.")
         }
         .foregroundStyle(.white)
         .tint(.white)
@@ -204,13 +230,23 @@ struct RouteSummaryPanel: View {
     @EnvironmentObject private var planner: RoutePlanner
     let onStart: () -> Void
     let onRetry: () -> Void
+    /// Etappe antippen: auf der Karte zeigen.
+    var onStage: ((Route.Stage) -> Void)? = nil
+    /// Details (Höhenprofil, Legenden, Vergleich) ausgeklappt.
+    @AppStorage("summaryOpen") private var open = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if planner.isCalculating {
                 HStack(spacing: 8) {
                     ProgressView().tint(.white)
-                    Text("Route wird berechnet …")
+                    if let (i, n) = planner.progress, n == 0 {
+                        Text("Lange Strecke: Weg über Land wird gesucht …")
+                    } else if let (i, n) = planner.progress {
+                        Text("Lange Strecke: Teilstück \(i) von \(n) wird berechnet …")
+                    } else {
+                        Text("Route wird berechnet …")
+                    }
                 }
             } else if let error = planner.errorText {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -225,6 +261,11 @@ struct RouteSummaryPanel: View {
                     stat(Format.km(route.length), "Strecke")
                     stat("↑ \(Int(route.ascent.rounded())) m", "bergauf")
                     stat(Format.duration(route.duration), "Fahrzeit")
+                    Spacer(minLength: 0)
+                    Button(open ? "Weniger" : "Details") {
+                        withAnimation(.easeInOut(duration: 0.2)) { open.toggle() }
+                    }
+                    .font(.subheadline.weight(.semibold))
                 }
                 HStack(spacing: 6) {
                     Image(systemName: "car.fill")
@@ -234,12 +275,51 @@ struct RouteSummaryPanel: View {
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(route.trafficLevel.color)
-                ElevationProfile(route: route, position: nil)
-                    .frame(height: 90)
-                SurfaceBar(route: route, showLegend: true)
-                TrafficBar(route: route, showLegend: true)
+                if open {
+                    ElevationProfile(route: route, position: nil)
+                        .frame(height: 90)
+                }
+                SurfaceBar(route: route, showLegend: open)
+                TrafficBar(route: route, showLegend: open)
                 if planner.comparisons.count + planner.compareErrors.count > 1 || planner.isComparing {
-                    ProfileComparison()
+                    if open {
+                        ProfileComparison()
+                    } else {
+                        Text(planner.isComparing ? "Vergleich läuft …"
+                             : "Vergleich: \(planner.comparisons.count) von \(planner.comparisons.count + planner.compareErrors.count) Profilen berechnet – unter „Details“")
+                            .font(.caption).foregroundStyle(.white.opacity(0.75))
+                    }
+                }
+                let stages = route.stages(km: planner.stageKm)
+                if !stages.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(stages.count) \(planner.stageKm < 100 ? "Halbtages" : "Tages")etappen")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
+                        ForEach(stages) { st in
+                            Button { onStage?(st) } label: {
+                                HStack(spacing: 10) {
+                                    Text("\(st.number)")
+                                        .font(.caption.bold())
+                                        .frame(width: 20, height: 20)
+                                        .background(.white, in: Circle())
+                                        .foregroundStyle(.black)
+                                    Text(Format.km(st.length))
+                                    Spacer(minLength: 4)
+                                    Text("↑ \(Int(st.ascent.rounded())) m")
+                                    Text(Format.duration(st.duration)).frame(minWidth: 70, alignment: .trailing)
+                                }
+                                .font(.subheadline.monospacedDigit())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if let legs = route.legs, legs > 1 {
+                    Text("In \(legs) Teilstücken berechnet (Strecke zu lang für eine Anfrage).")
+                        .font(.caption2).foregroundStyle(.white.opacity(0.6))
+                }
+                if let w = planner.guideWarning {
+                    Text("Leitweg: \(w)").font(.caption2).foregroundStyle(Color(red: 1, green: 0.85, blue: 0.69))
                 }
                 Button(action: onStart) {
                     Label("Losfahren", systemImage: "bicycle")
@@ -486,6 +566,7 @@ struct ProfileComparison: View {
                         HStack(spacing: 8) {
                             Image(systemName: p == planner.profile ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(p == planner.profile ? Color(red: 1, green: 0.54, blue: 0.12) : .white.opacity(0.5))
+                            Capsule().fill(p.color).frame(width: 16, height: 4)
                             Text(p.name).lineLimit(1)
                             Spacer(minLength: 4)
                             Text(Format.km(r.length))

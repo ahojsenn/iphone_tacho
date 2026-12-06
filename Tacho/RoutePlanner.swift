@@ -8,9 +8,17 @@ final class RoutePlanner: ObservableObject {
     @Published var start: Waypoint? { didSet { save() } }
     @Published var destination: Waypoint? { didSet { save() } }
     @Published var profile: RouteProfile = .trekking { didSet { save() } }
+    /// Etappenlänge in km (0 = keine Etappen).
+    @Published var stageKm = 0 { didSet { save() } }
+    /// Während einer Berechnung in Teilstücken: (aktuelles, Anzahl).
+    @Published private(set) var progress: (Int, Int)?
+    /// Hinweis, falls der Leitweg über openrouteservice nicht geklappt hat.
+    @Published private(set) var guideWarning: String?
 
     @Published private(set) var route: Route?
     @Published private(set) var isCalculating = false
+    /// Während einer Berechnung: Start und Ziel, damit die Karte schon dorthin springen kann.
+    @Published private(set) var pending: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?
     @Published var errorText: String?
 
     /// Bereits berechnete Routen je Profil für dieselben Start- und Zielpunkte.
@@ -26,6 +34,7 @@ final class RoutePlanner: ObservableObject {
         var destination: Waypoint?
         var profile: RouteProfile
         var route: Route?
+        var stageKm: Int?
     }
 
     private let storeURL = URL.applicationSupportDirectory.appending(path: "route.json")
@@ -40,6 +49,7 @@ final class RoutePlanner: ObservableObject {
             destination = s.destination
             profile = s.profile
             route = s.route
+            stageKm = s.stageKm ?? 0
         }
         loading = false
     }
@@ -57,16 +67,27 @@ final class RoutePlanner: ObservableObject {
         // Schon für dieses Profil berechnet: ohne neue Anfrage übernehmen.
         if let cached = comparisons[profile] {
             isCalculating = false
+            pending = nil
             route = cached
             save()
             return
         }
         isCalculating = true
+        guideWarning = nil
+        pending = (from, destination.coordinate)
         let profile = profile
         task = Task {
-            defer { if !Task.isCancelled { isCalculating = false } }
+            defer { if !Task.isCancelled { isCalculating = false; pending = nil; progress = nil } }
             do {
-                let r = try await BRouter.route(from: from, to: destination.coordinate, profile: profile)
+                let r = try await BRouter.route(from: from, to: destination.coordinate, profile: profile,
+                                                guide: comparisons.values.first) { [weak self] i, n in
+                    Task { @MainActor in
+                        guard let self, !Task.isCancelled, self.isCalculating else { return }
+                        self.progress = (i, n)
+                    }
+                } onGuideError: { [weak self] msg in
+                    Task { @MainActor in self?.guideWarning = msg }
+                }
                 guard !Task.isCancelled else { return }
                 comparisons[profile] = r
                 route = r
@@ -105,7 +126,8 @@ final class RoutePlanner: ObservableObject {
                 guard !Task.isCancelled else { return }
                 if comparisons[p] != nil { continue }
                 do {
-                    comparisons[p] = try await BRouter.route(from: from, to: destination.coordinate, profile: p)
+                    comparisons[p] = try await BRouter.route(from: from, to: destination.coordinate, profile: p,
+                                                             guide: route ?? comparisons.values.first)
                 } catch {
                     guard !Task.isCancelled else { return }
                     compareErrors[p] = error.localizedDescription
@@ -132,6 +154,7 @@ final class RoutePlanner: ObservableObject {
         compareErrors = [:]
         comparisonKey = nil
         isCalculating = false
+        pending = nil
         destination = nil
         start = nil
         route = nil
@@ -141,7 +164,7 @@ final class RoutePlanner: ObservableObject {
 
     private func save() {
         guard !loading else { return }
-        let s = Stored(start: start, destination: destination, profile: profile, route: route)
+        let s = Stored(start: start, destination: destination, profile: profile, route: route, stageKm: stageKm)
         try? FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(s).write(to: storeURL, options: .atomic)
     }

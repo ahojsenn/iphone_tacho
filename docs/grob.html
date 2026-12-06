@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+<title>Tacho – Grobplanung</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Grobplanung">
+<meta name="theme-color" content="#0b1522">
+<link rel="apple-touch-icon" href="img/tacho-icon.png">
+<link rel="icon" href="img/tacho-icon.png">
+<!-- Kartenbibliothek MapLibre GL (BSD-3-Clause), mit Prüfsumme gegen veränderte Dateien -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css"
+      integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js"
+        integrity="sha384-nXMl9YiLoSG5KBPTFgvxVuIqQQcqIvo0bFrvoEaGJC6r7IibIzF1S36Zbf/sKBtL" crossorigin="anonymous"></script>
+<style>
+  :root { color-scheme: dark; --orange:#ff8a1f; --panel:rgba(0,0,0,.62);
+    --sat:env(safe-area-inset-top); --sab:env(safe-area-inset-bottom);
+    --sal:env(safe-area-inset-left); --sar:env(safe-area-inset-right); }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#f2efe9; color:#fff;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Rounded","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-tap-highlight-color:transparent; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  [hidden] { display:none !important; }
+  #map { position:fixed; left:0; right:0; top:0; height:100vh; height:100lvh; -webkit-touch-callout:none; }
+
+  .panel { position:fixed; background:var(--panel); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
+    border-radius:16px; padding:10px 12px; }
+  #top { top:calc(10px + var(--sat)); left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); max-width:520px; }
+  #searchRow { display:flex; gap:8px; }
+  #q { flex:1; min-width:0; font:inherit; font-size:16px; color:#fff; background:rgba(255,255,255,.14);
+    border:0; border-radius:10px; padding:9px 12px; outline:none; }
+  #q::placeholder { color:rgba(255,255,255,.6); }
+  .btn { background:rgba(255,255,255,.14); border:0; border-radius:10px; padding:8px 12px; font-weight:600; white-space:nowrap; }
+  .btn:disabled { opacity:.4; cursor:default; }
+  #results { list-style:none; margin:8px 0 0; padding:0; max-height:45vh; overflow:auto; }
+  #results button { display:block; width:100%; text-align:left; background:none; border:0; padding:8px 4px;
+    border-top:1px solid rgba(255,255,255,.12); }
+  #results small { display:block; opacity:.65; font-size:12px; }
+  #hint { font-size:13px; opacity:.8; margin-top:8px; line-height:1.35; }
+  #tools { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+
+  #sum { bottom:calc(10px + var(--sab)); left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); max-width:520px;
+    max-height:42vh; overflow:auto; }
+  .totals { display:flex; gap:18px; flex-wrap:wrap; }
+  .totals b { display:block; font-size:20px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .totals small { opacity:.7; font-size:12px; }
+  .legs { margin-top:8px; display:flex; flex-direction:column; }
+  .leg { display:flex; gap:10px; align-items:center; padding:5px 0; border-top:1px solid rgba(255,255,255,.1);
+    font-size:14px; font-variant-numeric:tabular-nums; background:none; border-left:0; border-right:0; border-bottom:0;
+    text-align:left; width:100%; }
+  .leg .names { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .leg .km, .leg .road { min-width:64px; text-align:right; }
+  .leg .road { opacity:.75; }
+  .leg .days { min-width:62px; text-align:right; opacity:.75; }
+  .leg.head { font-size:11px; opacity:.6; border-top:0; padding-bottom:0; }
+  .stageSel { display:flex; gap:6px; margin-top:8px; font-size:13px; align-items:center; flex-wrap:wrap; }
+  .stageSel button { background:rgba(255,255,255,.12); border:0; border-radius:8px; padding:4px 8px; }
+  .stageSel button.on { background:#fff; color:#111; }
+  .note { font-size:12px; opacity:.7; margin-top:6px; line-height:1.35; }
+  .warn { color:#ffd9b0; }
+
+  .pt { width:26px; height:26px; border-radius:50%; border:2px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.45);
+    display:flex; align-items:center; justify-content:center; font:700 12px/1 -apple-system,sans-serif; color:#fff;
+    background:#5b6472; cursor:grab; }
+  .pt.start { background:#2fb35a; }
+  .pt.dest { background:#e0453a; }
+
+  #pop { position:fixed; z-index:10; background:#1b2330; border-radius:12px; padding:6px; min-width:180px;
+    box-shadow:0 6px 24px rgba(0,0,0,.4); }
+  #pop .title { font-size:13px; opacity:.7; padding:6px 8px; }
+  #pop button { display:block; width:100%; text-align:left; background:none; border:0; padding:9px 8px; border-radius:8px; }
+  #pop button:hover { background:rgba(255,255,255,.08); }
+  #popBack { position:fixed; inset:0; z-index:9; }
+  #attr { position:fixed; right:calc(6px + var(--sar)); bottom:2px; font-size:10px; color:#333;
+    background:rgba(255,255,255,.7); padding:1px 5px; border-radius:4px; }
+  #attr a { color:#333; }
+  @media (orientation: landscape) and (max-height: 600px) {
+    #top { right:auto; width:min(360px, 40vw); }
+    #hint { display:none; }
+    #sum { left:auto; top:calc(10px + var(--sat)); bottom:auto; width:min(400px, 44vw); max-height:calc(100vh - 30px); }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top" class="panel">
+  <div id="searchRow">
+    <input id="q" type="search" placeholder="Ort suchen …" autocomplete="off" enterkeyhint="search">
+    <button class="btn" id="styleBtn" title="Kartenstil">🗺</button>
+  </div>
+  <ul id="results" hidden></ul>
+  <div id="hint"></div>
+  <div id="tools">
+    <button class="btn" id="undo">↶ Zurück</button>
+    <button class="btn" id="fit">Alles zeigen</button>
+    <button class="btn" id="gpx">GPX</button>
+    <button class="btn" id="clear">Löschen</button>
+    <a class="btn" href="./" style="text-decoration:none">← Tacho</a>
+  </div>
+</div>
+
+<div id="sum" class="panel" hidden></div>
+<div id="popBack" hidden></div>
+<div id="pop" hidden></div>
+<div id="attr"></div>
+
+<script>
+"use strict";
+// =====================================================================
+// Grobplanung langer Strecken: Start, Ziel und Zwischenpunkte von Hand,
+// verbunden nur durch Luftlinien. Keine Routenberechnung.
+// =====================================================================
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+function distance(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const km = (m) => Math.round(m / 1000).toLocaleString("de-DE") + " km";
+
+const DETOUR = 1.25;      // Wegstrecke ist meist etwa ein Viertel länger als die Luftlinie
+const KEY = "tacho.grob.v1";
+
+const state = Object.assign({ points: [], stageKm: 150 }, store.get(KEY, {}));
+const history = [];       // für „Zurück“
+function save() { store.set(KEY, state); }
+function remember() { history.push(JSON.stringify(state.points)); if (history.length > 50) history.shift(); }
+
+// --- Karte ---
+const OSM_C = '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>';
+const STYLES = {
+  osm:     { name: "OpenStreetMap", url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", maxzoom: 19, attr: OSM_C },
+  osmde:   { name: "OpenStreetMap.de", url: "https://tile.openstreetmap.de/{z}/{x}/{y}.png", maxzoom: 19, attr: OSM_C },
+  cyclosm: { name: "CyclOSM (Fahrrad)", url: "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png", maxzoom: 20, attr: OSM_C + " · Stil: CyclOSM" },
+  topo:    { name: "OpenTopoMap (Höhenlinien)", url: "https://a.tile.opentopomap.org/{z}/{x}/{y}.png", maxzoom: 17, attr: OSM_C + ", SRTM · Stil: © OpenTopoMap (CC-BY-SA)" },
+};
+let styleId = store.get("tacho.mapStyle", "osm");
+if (!STYLES[styleId]) styleId = "osm";
+
+const last = store.get("tacho.lastPos", { lat: 51.2, lon: 10.4 });
+const map = new maplibregl.Map({
+  container: "map",
+  style: {
+    version: 8,
+    sources: Object.fromEntries(Object.entries(STYLES).map(([id, s]) =>
+      [id, { type: "raster", tiles: [s.url], tileSize: 256, maxzoom: s.maxzoom }])),
+    layers: [
+      { id: "bg", type: "background", paint: { "background-color": "#f2efe9" } },
+      ...Object.keys(STYLES).map((id) => ({ id: "tiles-" + id, type: "raster", source: id,
+        layout: { visibility: id === styleId ? "visible" : "none" } })),
+    ],
+  },
+  center: [last.lon, last.lat],
+  zoom: 6,
+  attributionControl: false,
+  dragRotate: false,
+  pitchWithRotate: false,
+  touchPitch: false,
+});
+map.touchZoomRotate.disableRotation();
+
+function setStyle(id) {
+  styleId = id;
+  store.set("tacho.mapStyle", id);
+  for (const k of Object.keys(STYLES)) map.setLayoutProperty("tiles-" + k, "visibility", k === id ? "visible" : "none");
+  $("attr").innerHTML = STYLES[id].attr;
+}
+$("attr").innerHTML = STYLES[styleId].attr;
+
+map.on("load", () => {
+  map.addSource("legs", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "legs", type: "line", source: "legs",
+    paint: { "line-color": "#ff8a1f", "line-width": 3.5, "line-dasharray": [2, 1.5] } });
+  render();
+  if (state.points.length) fitAll(false);
+});
+
+// --- Punkte ---
+let markers = [];
+let justDragged = false;   // nach dem Verschieben kein Menü öffnen
+
+/** Bester Platz für einen neuen Punkt: dort, wo er den kleinsten Umweg erzeugt. */
+function insertIndex(p) {
+  const pts = state.points;
+  if (pts.length < 2) return pts.length;
+  let best = 1, bestCost = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const cost = distance(pts[i - 1], p) + distance(p, pts[i]) - distance(pts[i - 1], pts[i]);
+    if (cost < bestCost) { bestCost = cost; best = i; }
+  }
+  return best;
+}
+
+function addPoint(p) {
+  remember();
+  const i = insertIndex(p);
+  state.points.splice(i, 0, { lat: p.lat, lon: p.lon, name: p.name || null });
+  save(); render();
+  if (!p.name) nameOf(state.points[i]);
+}
+
+/** Ortsname zum Punkt (Photon, umgekehrte Suche). */
+async function nameOf(pt) {
+  try {
+    const res = await fetch(`https://photon.komoot.io/reverse?lat=${pt.lat}&lon=${pt.lon}&lang=de&limit=1`);
+    const f = (await res.json()).features[0];
+    if (!f) return;
+    const p = f.properties;
+    pt.name = p.city || p.town || p.village || p.name || p.county || p.state || null;
+    save(); render();
+  } catch {}
+}
+
+const label = (pt, i) => pt.name || (i === 0 ? "Start" : i === state.points.length - 1 ? "Ziel" : `Punkt ${i}`);
+
+function render() {
+  const pts = state.points;
+  // Marker neu aufbauen (wenige Punkte, das geht schnell).
+  markers.forEach((m) => m.remove());
+  markers = pts.map((pt, i) => {
+    const el = document.createElement("div");
+    const isStart = i === 0, isDest = i === pts.length - 1 && pts.length > 1;
+    el.className = "pt" + (isStart ? " start" : isDest ? " dest" : "");
+    el.textContent = isStart ? "S" : isDest ? "Z" : String(i);
+    el.title = label(pt, i);
+    const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([pt.lon, pt.lat]).addTo(map);
+    m.on("dragstart", () => { remember(); justDragged = true; });
+    m.on("drag", () => { const ll = m.getLngLat(); pt.lat = ll.lat; pt.lon = ll.lng; drawLegs(); });
+    m.on("dragend", () => { pt.name = null; save(); render(); nameOf(pt); setTimeout(() => (justDragged = false), 300); });
+    el.addEventListener("click", (e) => { e.stopPropagation(); if (!justDragged) pointMenu(i, e); });
+    return m;
+  });
+  drawLegs();
+  renderSummary();
+  const n = pts.length;
+  $("hint").textContent = n === 0 ? "Ort suchen oder auf die Karte tippen: zuerst der Start."
+    : n === 1 ? "Jetzt das Ziel: suchen oder auf die Karte tippen."
+    : "Auf die Karte tippen setzt einen Zwischenpunkt (er wird passend eingereiht). Punkte lassen sich verschieben; Tipp auf einen Punkt zum Löschen.";
+  $("undo").disabled = !history.length;
+  $("clear").disabled = $("gpx").disabled = $("fit").disabled = !n;
+}
+
+function drawLegs() {
+  const src = map.getSource && map.getSource("legs");
+  if (!src) return;
+  const pts = state.points, features = [];
+  for (let i = 1; i < pts.length; i++) {
+    features.push({ type: "Feature", properties: {},
+      geometry: { type: "LineString", coordinates: [[pts[i - 1].lon, pts[i - 1].lat], [pts[i].lon, pts[i].lat]] } });
+  }
+  src.setData({ type: "FeatureCollection", features });
+}
+
+function renderSummary() {
+  const pts = state.points, box = $("sum");
+  box.hidden = pts.length < 2;
+  if (box.hidden) return;
+  const daysOf = (m) => m * DETOUR / 1000 / state.stageKm;
+  const fmtDays = (d) => d < 0.75 ? "" : "≈ " + (Math.round(d * 2) / 2).toLocaleString("de-DE") + (state.stageKm < 100 ? " Halbt." : " T.");
+  let total = 0, rows = "";
+  for (let i = 1; i < pts.length; i++) {
+    const d = distance(pts[i - 1], pts[i]);
+    total += d;
+    rows += `<button class="leg" data-leg="${i}">
+      <span class="names">${esc(label(pts[i - 1], i - 1))} → ${esc(label(pts[i], i))}</span>
+      <span class="km">${km(d)}</span><span class="road">≈ ${km(d * DETOUR)}</span>
+      ${state.stageKm ? `<span class="days">${fmtDays(daysOf(d))}</span>` : ""}</button>`;
+  }
+  const road = total * DETOUR, days = state.stageKm ? Math.max(1, Math.round(road / 1000 / state.stageKm)) : 0;
+  box.innerHTML = `
+    <div class="totals">
+      <div><b>${km(total)}</b><small>Luftlinie</small></div>
+      <div><b>≈ ${km(road)}</b><small>Wegstrecke (geschätzt)</small></div>
+      ${days ? `<div><b>≈ ${days}</b><small>${state.stageKm < 100 ? "Halbtage" : "Tage"}</small></div>` : ""}
+    </div>
+    <div class="stageSel">Etappen:
+      ${[[75, "Halbtag ≈ 75 km"], [150, "Tag ≈ 150 km"], [0, "keine"]].map(([v, t]) =>
+        `<button data-stage="${v}" class="${state.stageKm === v ? "on" : ""}">${t}</button>`).join("")}
+    </div>
+    <div class="legs"><div class="leg head"><span class="names">Abschnitt</span><span class="km">Luftlinie</span>
+      <span class="road">Weg</span>${state.stageKm ? '<span class="days">Dauer</span>' : ""}</div>${rows}</div>
+    <div class="note">Nur Luftlinien. Die Wegstrecke ist mit dem Faktor ${String(DETOUR).replace(".", ",")} grob geschätzt.</div>`;
+  box.querySelectorAll("[data-stage]").forEach((b) => b.addEventListener("click", () => {
+    state.stageKm = +b.dataset.stage; save(); renderSummary();
+  }));
+  box.querySelectorAll("[data-leg]").forEach((b) => b.addEventListener("click", () => {
+    const i = +b.dataset.leg;
+    fitPoints([pts[i - 1], pts[i]], true);
+  }));
+}
+
+// --- Kleines Menü an einem Punkt ---
+function pointMenu(i, e) {
+  const pt = state.points[i];
+  const pop = $("pop");
+  pop.innerHTML = `<div class="title">${esc(label(pt, i))}</div>
+    <button id="pDel">🗑 Punkt löschen</button>
+    ${i > 0 && i < state.points.length - 1 ? '<button id="pStart">Als Start (Punkte davor entfernen)</button>' : ""}
+    <button id="pClose">Schließen</button>`;
+  pop.hidden = $("popBack").hidden = false;
+  const r = pop.getBoundingClientRect();
+  pop.style.left = Math.max(10, Math.min(e.clientX, innerWidth - r.width - 10)) + "px";
+  pop.style.top = Math.max(10, Math.min(e.clientY + 10, innerHeight - r.height - 10)) + "px";
+  $("pDel").onclick = () => { closePop(); remember(); state.points.splice(i, 1); save(); render(); };
+  if ($("pStart")) $("pStart").onclick = () => { closePop(); remember(); state.points.splice(0, i); save(); render(); };
+  $("pClose").onclick = closePop;
+}
+function closePop() { $("pop").hidden = $("popBack").hidden = true; }
+$("popBack").addEventListener("click", closePop);
+
+// Tipp auf die Karte: neuer Punkt
+map.on("click", (e) => {
+  if (!$("pop").hidden) { closePop(); return; }
+  $("results").hidden = true;
+  addPoint({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+});
+
+// --- Werkzeuge ---
+function fitPoints(pts, animate) {
+  if (!pts.length) return;
+  const b = new maplibregl.LngLatBounds();
+  pts.forEach((p) => b.extend([p.lon, p.lat]));
+  const top = $("top").getBoundingClientRect(), sum = $("sum").getBoundingClientRect();
+  const beside = !$("sum").hidden && sum.left > innerWidth / 2;
+  const W = innerWidth, H = innerHeight, sumOn = !$("sum").hidden;
+  const sumBeside = sumOn && sum.left > W / 2 && sum.top < H / 2;
+  // Mögliche freie Bereiche; der größte wird genommen.
+  const options = [
+    sumBeside
+      ? { top: top.bottom + 25, left: 25, right: W - sum.left + 25, bottom: 25 }      // unter der Suche, links der Übersicht
+      : { top: top.bottom + 25, left: 25, right: 25, bottom: sumOn ? H - sum.top + 25 : 40 },
+  ];
+  if (top.right < W * 0.6) {   // Suche nur links: Streifen rechts daneben
+    options.push({ top: 25, bottom: 25, left: top.right + 25, right: sumBeside ? W - sum.left + 25 : 25 });
+  }
+  const area = (o) => Math.max(0, W - o.left - o.right) * Math.max(0, H - o.top - o.bottom);
+  const pad = options.reduce((a, b) => (area(b) > area(a) ? b : a));
+  if (pad.left + pad.right > innerWidth - 60) { const k = (innerWidth - 60) / (pad.left + pad.right); pad.left *= k; pad.right *= k; }
+  if (pad.top + pad.bottom > innerHeight - 60) { const k = (innerHeight - 60) / (pad.top + pad.bottom); pad.top *= k; pad.bottom *= k; }
+  map.fitBounds(b, { padding: pad, maxZoom: 13, duration: animate ? 700 : 0 });
+}
+const fitAll = (animate = true) => fitPoints(state.points, animate);
+$("fit").addEventListener("click", () => fitAll());
+$("undo").addEventListener("click", () => {
+  if (!history.length) return;
+  state.points = JSON.parse(history.pop());
+  save(); render();
+});
+$("clear").addEventListener("click", () => {
+  if (!confirm("Alle Punkte löschen?")) return;
+  remember(); state.points = []; save(); render();
+});
+$("styleBtn").addEventListener("click", (e) => {
+  const pop = $("pop");
+  pop.innerHTML = Object.entries(STYLES).map(([id, s]) =>
+    `<button data-style="${id}">${id === styleId ? "✓ " : ""}${esc(s.name)}</button>`).join("");
+  pop.hidden = $("popBack").hidden = false;
+  const r = e.currentTarget.getBoundingClientRect();
+  pop.style.left = Math.max(10, r.right - pop.offsetWidth) + "px";
+  pop.style.top = r.bottom + 6 + "px";
+  pop.querySelectorAll("[data-style]").forEach((b) => b.onclick = () => { closePop(); setStyle(b.dataset.style); });
+});
+
+// GPX: Route mit den gesetzten Punkten (rtept), für andere Planungsprogramme.
+$("gpx").addEventListener("click", () => {
+  const pts = state.points;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Tacho Grobplanung" xmlns="http://www.topografix.com/GPX/1/1">
+  <rte><name>${esc(label(pts[0], 0))} – ${esc(label(pts[pts.length - 1], pts.length - 1))}</name>
+${pts.map((p, i) => `    <rtept lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><name>${esc(label(p, i))}</name></rtept>`).join("\n")}
+  </rte>
+</gpx>
+`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([xml], { type: "application/gpx+xml" }));
+  a.download = "grobplanung.gpx";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+
+// --- Ortssuche (Photon, freie Suche auf OSM-Basis) ---
+let searchTimer = null, searchToken = 0;
+$("q").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = $("q").value.trim();
+  if (q.length < 2) { $("results").hidden = true; return; }
+  searchTimer = setTimeout(() => search(q), 300);
+});
+$("q").addEventListener("keydown", (e) => { if (e.key === "Escape") { $("q").value = ""; $("results").hidden = true; } });
+async function search(q) {
+  const token = ++searchToken, c = map.getCenter();
+  try {
+    const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=de&limit=6&lat=${c.lat}&lon=${c.lng}`);
+    const json = await res.json();
+    if (token !== searchToken) return;
+    const ul = $("results");
+    ul.innerHTML = "";
+    for (const f of json.features) {
+      const p = f.properties;
+      const name = p.name || p.city || "Ort";
+      const sub = [p.city !== name ? p.city : "", p.state, p.country].filter(Boolean).join(", ");
+      const li = document.createElement("li"), b = document.createElement("button");
+      b.innerHTML = esc(name) + (sub ? `<small>${esc(sub)}</small>` : "");
+      b.addEventListener("click", () => {
+        ul.hidden = true; $("q").value = ""; $("q").blur();
+        addPoint({ lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], name });
+        state.points.length > 1 ? fitAll() : map.flyTo({ center: f.geometry.coordinates, zoom: 9 });
+      });
+      li.appendChild(b); ul.appendChild(li);
+    }
+    ul.hidden = !json.features.length;
+  } catch {
+    if (token === searchToken) { $("results").innerHTML = "<li><small>Suche gerade nicht erreichbar.</small></li>"; $("results").hidden = false; }
+  }
+}
+
+addEventListener("resize", () => map.resize());
+render();
+</script>
+</body>
+</html>
