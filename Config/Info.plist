@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Ergänzt die von Xcode erzeugte Info.plist um Schlüssel ohne eigene Build-Einstellung. -->
+<plist version="1.0">
+<dict>
+	<!-- Track-Aufzeichnung läuft weiter, wenn der Bildschirm aus ist oder die App im Hintergrund. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
+	<!-- GPX-Dateien erscheinen in der Dateien-App unter „Auf meinem iPad/iPhone → Tacho“. -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+</dict>
+</plist>

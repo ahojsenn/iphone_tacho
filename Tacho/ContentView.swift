@@ -1,74 +1,319 @@
 import SwiftUI
 import CoreLocation
 
-/// Hauptansicht: Karte im Hintergrund, große Geschwindigkeitsanzeige darüber.
+/// Hauptansicht: Karte im Hintergrund. Fahren: Tacho oben links, Track-Knöpfe oben rechts,
+/// Höhe und Route unten. Planen: Start/Ziel oben, Routen-Übersicht unten.
 struct ContentView: View {
     @EnvironmentObject private var speedModel: SpeedModel
+    @EnvironmentObject private var track: TrackRecorder
+    @EnvironmentObject private var planner: RoutePlanner
+
+    /// Fahren (Tacho) oder Planen (Route). Bleibt über App-Starts erhalten.
+    @AppStorage("mode") private var mode: AppMode = .ride
+    @State private var searchRole: WaypointRole?
+    @State private var pendingPoint: PendingPoint?
+
+    /// Karte in Fahrtrichtung drehen (sonst Norden oben). Bleibt über App-Starts erhalten.
+    @AppStorage("headsUp") private var headsUp = false
+    /// Gewählter Kartenstil. Bleibt über App-Starts erhalten.
+    @AppStorage("mapStyle") private var mapStyle: MapStyle = .osm
+    /// Karte folgt der eigenen Position; Verschieben schaltet das ab.
+    @State private var following = true
+
+    @State private var shareItem: ShareItem?
+    @State private var confirmReset = false
+    @State private var exportError: String?
+
+    private let orange = Color(red: 1, green: 0.54, blue: 0.12)
+
+    /// Drehung der Karte: Fahrtrichtung oben oder Norden oben.
+    private var mapHeading: CLLocationDirection {
+        mode == .ride && headsUp ? (speedModel.course ?? 0) : 0
+    }
 
     var body: some View {
         ZStack {
-            // Hintergrund: OpenStreetMap-Karte, randlos.
-            OSMMapView()
-                .ignoresSafeArea()
-
-            // Vordergrund: Geschwindigkeit, Größe abhängig von der Bildschirmhöhe.
-            GeometryReader { geometry in
-                speedDisplay(height: geometry.size.height)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
+            // Karte über den ganzen Bildschirm: 4/3 der Höhe, oben bündig. So liegt die
+            // eigene Position (Kartenmitte) bei zwei Dritteln der Bildschirmhöhe.
+            GeometryReader { geo in
+                OSMMapView(center: speedModel.location?.coordinate, heading: mapHeading,
+                           track: track.points, style: mapStyle, following: $following,
+                           route: planner.route, start: planner.start, destination: planner.destination,
+                           fitRoute: mode == .plan,
+                           onLongPress: mode == .plan ? { pendingPoint = PendingPoint(coordinate: $0) } : nil)
+                    .frame(width: geo.size.width, height: geo.size.height * 4 / 3)
+                    .position(x: geo.size.width / 2, y: geo.size.height * 2 / 3)
             }
+            .ignoresSafeArea()
 
-            // Dauerhaft sichtbare Quellenangabe unten im Bild.
-            VStack {
-                Spacer()
-                Text("© OpenStreetMap contributors")
-                    .font(.caption2)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.black.opacity(0.5), in: Capsule())
-                    .padding(.bottom, 4)
+            // Bedienelemente innerhalb der sicheren Ränder (Kamera-Aussparung, Home-Leiste).
+            GeometryReader { geo in
+                VStack(spacing: 8) {
+                    if mode == .ride {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                speedDisplay(size: geo.size)
+                                HStack(spacing: 8) {
+                                    orientationButton
+                                    styleMenu
+                                }
+                            }
+                            Spacer(minLength: 8)
+                            trackButtons
+                        }
+                    } else {
+                        HStack(alignment: .top) {
+                            PlanPanel(currentLocation: speedModel.location?.coordinate) { searchRole = $0 }
+                            Spacer(minLength: 8)
+                            styleMenu
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    HStack(alignment: .bottom) {
+                        if mode == .ride {
+                            RideInfoPanel()
+                        } else if planner.route != nil || planner.isCalculating || planner.errorText != nil {
+                            RouteSummaryPanel(onStart: startRide, onRetry: recalculate)
+                        }
+                        Spacer(minLength: 8)
+                        if !following {
+                            Button {
+                                following = true
+                            } label: {
+                                Label("Zur Position", systemImage: "location.fill")
+                            }
+                            .buttonStyle(OverlayButtonStyle())
+                        }
+                    }
+                    Picker("Modus", selection: $mode) {
+                        Text("Fahren").tag(AppMode.ride)
+                        Text("Planen").tag(AppMode.plan)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 240)
+                    .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 9))
+                    .colorScheme(.dark)
+                    // Dauerhaft sichtbare Quellenangabe unten im Bild.
+                    Text(mapStyle.attribution)
+                        .font(.caption2)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.5), in: Capsule())
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
             }
         }
+        .background(Color(red: 0.87, green: 0.89, blue: 0.9))
         .onAppear {
             speedModel.start()
+            following = mode == .ride
+        }
+        .onChange(of: track.isRecording) { speedModel.updateBackgroundMode() }
+        .onChange(of: mode) { following = mode == .ride }
+        // Neue Route, sobald Start, Ziel oder Profil sich ändern.
+        .onChange(of: planner.start) { recalculate() }
+        .onChange(of: planner.destination) { recalculate() }
+        .onChange(of: planner.profile) { recalculate() }
+        .sheet(item: $shareItem) { item in
+            ActivityView(items: [item.url])
+        }
+        .sheet(item: $searchRole) { role in
+            PlaceSearchSheet(role: role, near: speedModel.location?.coordinate) { wp in
+                if role == .start { planner.start = wp } else { planner.destination = wp }
+            }
+        }
+        .confirmationDialog("Punkt setzen", isPresented: Binding(get: { pendingPoint != nil }, set: { if !$0 { pendingPoint = nil } }), titleVisibility: .visible,
+                            presenting: pendingPoint) { p in
+            Button("Als Start") { planner.start = Waypoint(name: p.name, coordinate: p.coordinate); pendingPoint = nil }
+            Button("Als Ziel") { planner.destination = Waypoint(name: p.name, coordinate: p.coordinate); pendingPoint = nil }
+            Button("Abbrechen", role: .cancel) { pendingPoint = nil }
+        }
+        .confirmationDialog("Aktuellen Track löschen und neu beginnen?", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("Track löschen", role: .destructive) { track.reset() }
+        } message: {
+            Text("Vorher ggf. als GPX sichern.")
+        }
+        .alert("GPX konnte nicht gespeichert werden", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+            Button("OK") { exportError = nil }
+        } message: {
+            Text(exportError ?? "")
         }
     }
 
+    private func recalculate() {
+        planner.calculate(currentLocation: speedModel.location?.coordinate)
+    }
+
+    private func startRide() {
+        mode = .ride
+        following = true
+    }
+
+    // MARK: - Tacho
+
     /// Zahl plus Einheit auf halbtransparentem, abgerundetem Hintergrund.
-    @ViewBuilder
-    private func speedDisplay(height: CGFloat) -> some View {
-        VStack(spacing: 0) {
+    private func speedDisplay(size: CGSize) -> some View {
+        let fontSize = min(size.height * 0.3, size.width * 0.28, 220)
+        return VStack(spacing: 0) {
             Text(String(format: "%.0f", speedModel.speedKmh))
-                // Schriftgröße folgt der verfügbaren Höhe.
-                .font(.system(size: height * 0.6, weight: .bold, design: .rounded))
+                .font(.system(size: fontSize, weight: .heavy, design: .rounded))
                 .monospacedDigit()
-                // Passt die Zahl bei Bedarf in die Breite ein.
-                .minimumScaleFactor(0.2)
+                .minimumScaleFactor(0.3)
                 .lineLimit(1)
 
             Text("km/h")
-                .font(.system(size: height * 0.08, weight: .semibold, design: .rounded))
+                .font(.system(size: fontSize * 0.2, weight: .semibold, design: .rounded))
                 .lineLimit(1)
 
-            // Hinweis, falls der Standortzugriff verweigert wurde.
-            if speedModel.authorizationStatus == .denied || speedModel.authorizationStatus == .restricted {
-                Text("Standortzugriff in den Einstellungen erlauben")
+            if let hint = statusText {
+                Text(hint)
                     .font(.footnote)
+                    .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.69))
                     .padding(.top, 4)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 32)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 24)
-                .fill(.black.opacity(0.5))
-        )
-        .padding(16)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private var statusText: String? {
+        switch speedModel.authorizationStatus {
+        case .denied, .restricted:
+            return "Standortzugriff in den Einstellungen erlauben"
+        default:
+            break
+        }
+        guard let loc = speedModel.location else { return "Warte auf GPS …" }
+        if loc.horizontalAccuracy > 50 { return "GPS ungenau (±\(Int(loc.horizontalAccuracy)) m)" }
+        return nil
+    }
+
+    // MARK: - Ausrichtung
+
+    /// Schalter Norden oben / Fahrtrichtung oben. Die Nadel zeigt, wo Norden auf dem Bildschirm liegt.
+    private var orientationButton: some View {
+        Button {
+            headsUp.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "location.north.circle.fill")
+                    .font(.title2)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .red)
+                    .rotationEffect(.degrees(-mapHeading))
+                    .animation(.linear(duration: 0.6), value: mapHeading)
+                Text(headsUp ? "Fahrtrichtung" : "Norden")
+            }
+        }
+        .buttonStyle(OverlayButtonStyle())
+    }
+
+    // MARK: - Kartenstil
+
+    private var styleMenu: some View {
+        Menu {
+            Picker("Karte", selection: $mapStyle) {
+                ForEach(MapStyle.allCases) { Text($0.name).tag($0) }
+            }
+        } label: {
+            Label(mapStyle.shortName, systemImage: "map")
+        }
+        .buttonStyle(OverlayButtonStyle())
+    }
+
+    // MARK: - Track
+
+    private var trackButtons: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            Button {
+                exportGPX()
+            } label: {
+                Text(gpxLabel).foregroundStyle(orange)
+            }
+            .disabled(track.points.count < 2)
+
+            Button {
+                track.isRecording.toggle()
+            } label: {
+                Label(track.isRecording ? "Aufnahme" : "Pausiert",
+                      systemImage: track.isRecording ? "record.circle" : "pause.circle")
+            }
+
+            Button("Neuer Track") { confirmReset = true }
+                .disabled(track.points.isEmpty)
+        }
+        .buttonStyle(OverlayButtonStyle())
+    }
+
+    private var gpxLabel: String {
+        guard track.points.count >= 2 else { return "GPX" }
+        let km = (track.distance / 1000).formatted(.number.precision(.fractionLength(1)))
+        return "GPX · \(km) km"
+    }
+
+    private func exportGPX() {
+        do {
+            shareItem = ShareItem(url: try track.exportGPX())
+        } catch {
+            exportError = error.localizedDescription
+        }
     }
 }
 
+enum AppMode: String {
+    case ride, plan
+}
+
+/// Per langem Drücken gewählter Punkt, bis er als Start oder Ziel übernommen wird.
+private struct PendingPoint {
+    let coordinate: CLLocationCoordinate2D
+    var name: String {
+        String(format: "Punkt %.4f, %.4f", coordinate.latitude, coordinate.longitude)
+    }
+}
+
+/// Dunkle, halbtransparente Knöpfe über der Karte.
+struct OverlayButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.black.opacity(configuration.isPressed ? 0.75 : 0.55), in: RoundedRectangle(cornerRadius: 12))
+            .opacity(isEnabled ? 1 : 0.6)
+    }
+}
+
+/// Datei für das Teilen-Menü.
+private struct ShareItem: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+/// Teilen-Menü (z. B. „In Dateien sichern“, AirDrop, Mail).
+private struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
 #Preview {
-    ContentView()
-        .environmentObject(SpeedModel())
+    let track = TrackRecorder()
+    return ContentView()
+        .environmentObject(SpeedModel(track: track))
+        .environmentObject(track)
+        .environmentObject(RoutePlanner())
 }

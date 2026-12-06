@@ -1,17 +1,28 @@
 import Foundation
 import CoreLocation
 
-/// Liefert die aktuelle Geschwindigkeit aus GPS-Daten.
-/// Die UI liest `speedKmh` und `authorizationStatus`.
+/// Liefert Geschwindigkeit, Position und Fahrtrichtung aus GPS-Daten
+/// und gibt jede Position an die Track-Aufzeichnung weiter.
 @MainActor
 final class SpeedModel: NSObject, ObservableObject {
     /// Aktuelle Geschwindigkeit in km/h. Startwert 0 (Stillstand).
     @Published private(set) var speedKmh: Double = 0
 
+    /// Letzte bekannte Position.
+    @Published private(set) var location: CLLocation?
+
+    /// Fahrtrichtung in Grad (0 = Norden). Bleibt im Stand auf dem letzten Wert.
+    @Published private(set) var course: CLLocationDirection?
+
     /// Aktueller Berechtigungsstatus für Standortdienste.
     @Published private(set) var authorizationStatus: CLAuthorizationStatus = .notDetermined
 
+    let track: TrackRecorder
+
     private let locationManager = CLLocationManager()
+
+    /// Hält die Ortung im Hintergrund am Leben (blaue Anzeige in der Statusleiste).
+    private var backgroundSession: CLBackgroundActivitySession?
 
     /// Nach dieser Zeit ohne gültige Geschwindigkeit wird 0 angezeigt.
     private let staleTimeout: Duration = .seconds(3)
@@ -19,7 +30,8 @@ final class SpeedModel: NSObject, ObservableObject {
     /// Läuft nach jedem gültigen Wert neu an und setzt bei Ablauf auf 0.
     private var staleResetTask: Task<Void, Never>?
 
-    override init() {
+    init(track: TrackRecorder) {
+        self.track = track
         super.init()
         locationManager.delegate = self
         // Höchste Genauigkeit für eine möglichst exakte Geschwindigkeit.
@@ -28,6 +40,8 @@ final class SpeedModel: NSObject, ObservableObject {
         locationManager.distanceFilter = kCLDistanceFilterNone
         // Hinweis an das System: Nutzung für Sport/Fahrrad.
         locationManager.activityType = .fitness
+        // Nicht von selbst pausieren, sonst entstehen Lücken im Track.
+        locationManager.pausesLocationUpdatesAutomatically = false
         authorizationStatus = locationManager.authorizationStatus
     }
 
@@ -38,20 +52,79 @@ final class SpeedModel: NSObject, ObservableObject {
             // Die Ortung startet im Delegate, sobald die Erlaubnis erteilt ist.
             locationManager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse, .authorizedAlways:
-            locationManager.startUpdatingLocation()
+            startUpdates()
         default:
             // Abgelehnt oder eingeschränkt: nichts zu tun, die UI zeigt einen Hinweis.
             break
         }
     }
 
-    /// Verarbeitet eine neue Geschwindigkeit in m/s.
-    private func handle(speedMetersPerSecond: CLLocationSpeed) {
+    /// Hintergrundbetrieb folgt dem Aufnahme-Schalter: Ohne Aufnahme braucht es
+    /// im Hintergrund kein GPS, das spart Akku.
+    func updateBackgroundMode() {
+        let background = track.isRecording && isAuthorized
+        locationManager.allowsBackgroundLocationUpdates = background
+        locationManager.showsBackgroundLocationIndicator = background
+        if background, backgroundSession == nil {
+            backgroundSession = CLBackgroundActivitySession()
+        } else if !background {
+            backgroundSession?.invalidate()
+            backgroundSession = nil
+        }
+    }
+
+    /// Die App wechselt in den Hintergrund: ohne Aufnahme die Ortung anhalten.
+    func enterBackground() {
+        track.save()
+        if !track.isRecording { locationManager.stopUpdatingLocation() }
+    }
+
+    /// Die App ist wieder vorne.
+    func enterForeground() {
+        if isAuthorized { startUpdates() }
+    }
+
+    private var isAuthorized: Bool {
+        [.authorizedWhenInUse, .authorizedAlways].contains(locationManager.authorizationStatus)
+    }
+
+    private func startUpdates() {
+        updateBackgroundMode()
+        locationManager.startUpdatingLocation()
+    }
+
+    /// Verarbeitet neue Positionen (im Hintergrund kommen sie teils gebündelt).
+    private func handle(locations: [CLLocation]) {
+        for loc in locations {
+            updateCourse(with: loc)
+            location = loc
+            track.add(loc)
+        }
+        guard let latest = locations.last else { return }
         // Negative Werte (z. B. -1) bedeuten „ungültig“ und werden ignoriert.
-        guard speedMetersPerSecond >= 0 else { return }
-        // Umrechnung m/s → km/h.
-        speedKmh = speedMetersPerSecond * 3.6
-        scheduleStaleReset()
+        if latest.speed >= 0 {
+            speedKmh = latest.speed * 3.6
+            scheduleStaleReset()
+        }
+    }
+
+    /// Fahrtrichtung vom GPS, nur in Fahrt verlässlich; sonst aus den Positionen berechnet.
+    private func updateCourse(with loc: CLLocation) {
+        if loc.course >= 0, loc.speed > 1 {
+            course = loc.course
+        } else if let prev = location,
+                  loc.distance(from: prev) > max(loc.horizontalAccuracy, 5) {
+            course = Self.bearing(from: prev.coordinate, to: loc.coordinate)
+        }
+    }
+
+    /// Richtung von a nach b in Grad (0 = Norden, im Uhrzeigersinn).
+    private static func bearing(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D) -> CLLocationDirection {
+        let rad = Double.pi / 180
+        let dLon = (b.longitude - a.longitude) * rad
+        let y = sin(dLon) * cos(b.latitude * rad)
+        let x = cos(a.latitude * rad) * sin(b.latitude * rad) - sin(a.latitude * rad) * cos(b.latitude * rad) * cos(dLon)
+        return (atan2(y, x) / rad + 360).truncatingRemainder(dividingBy: 360)
     }
 
     /// Startet den Timeout neu: Kommt bis zum Ablauf kein gültiger Wert,
@@ -70,9 +143,10 @@ final class SpeedModel: NSObject, ObservableObject {
         authorizationStatus = status
         switch status {
         case .authorizedWhenInUse, .authorizedAlways:
-            locationManager.startUpdatingLocation()
+            startUpdates()
         default:
             locationManager.stopUpdatingLocation()
+            updateBackgroundMode()
             staleResetTask?.cancel()
             speedKmh = 0
         }
@@ -86,10 +160,8 @@ extension SpeedModel: CLLocationManagerDelegate {
     // die Delegate-Aufrufe ebenfalls auf dem Main-Thread an.
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        // Nur die jüngste Position ist relevant.
-        guard let speed = locations.last?.speed else { return }
         MainActor.assumeIsolated {
-            handle(speedMetersPerSecond: speed)
+            handle(locations: locations)
         }
     }
 

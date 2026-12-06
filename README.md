@@ -8,23 +8,41 @@
   <img src="docs/img/screenshot-portrait.png" height="360" alt="Web-App im Hochformat während der Demo-Fahrt: 31 km/h über einer OpenStreetMap-Karte">
 </p>
 
-Große km/h-Anzeige über einer OpenStreetMap-Karte. SwiftUI, iOS 17+, keine Abhängigkeiten.
+Fahrrad-Tacho mit Karte, Track-Aufzeichnung und Routenplanung. SwiftUI, iOS 17+, keine Abhängigkeiten.
+
+- **Fahren:** große km/h-Anzeige oben links, eigene Position im unteren Drittel, Karte eingenordet oder
+  in Fahrtrichtung. Aktuelle Höhe, gefahrene Höhenmeter; mit Route zusätzlich Restkilometer,
+  Rest-Höhenmeter, Belag und Verkehr an der aktuellen Stelle.
+- **Planen:** Start und Ziel per Adresssuche oder langem Druck auf die Karte. Die Route berechnet
+  [BRouter](https://brouter.de) (Profile Trekking, Rennrad, Rennrad autoarm, Ruhig & sicher, Gravel)
+  mit Länge, Höhenmetern, Fahrzeit, Höhenprofil, Belag und grober Verkehrsprognose (Kfz/min).
+- **Track:** wird aufgezeichnet (in der App auch im Hintergrund) und lässt sich als GPX sichern.
+- **Karten:** OpenStreetMap, OpenStreetMap.de, CyclOSM, OpenTopoMap; Zoomen und Verschieben.
 
 ## Dateien
 
 ```
-Tacho.xcodeproj/       Xcode-Projekt
+Tacho.xcodeproj/          Xcode-Projekt
+Config/Info.plist         Ergänzungen zur erzeugten Info.plist (Hintergrund-Ortung, Dateifreigabe)
 Tacho/
-├── TachoApp.swift     App-Einstieg, Display-an über scenePhase
-├── ContentView.swift  Karte + Geschwindigkeitsanzeige + Attribution
-├── SpeedModel.swift   CLLocationManager-Delegate, liefert km/h
-├── OSMMapView.swift   MKMapView mit OSM-Kacheln (UIViewRepresentable)
-└── Assets.xcassets    App-Icon (1024 × 1024)
+├── TachoApp.swift        App-Einstieg, Display an, Hintergrund
+├── ContentView.swift     Hauptansicht: Fahren/Planen, Tacho, Track-Knöpfe
+├── PlanViews.swift       Adresssuche, Routen-Übersicht, Höhenprofil, Belag/Verkehr, Fahranzeige
+├── SpeedModel.swift      CLLocationManager: Geschwindigkeit, Position, Fahrtrichtung
+├── TrackRecorder.swift   Track-Aufzeichnung, Höhenmeter, GPX-Export
+├── Route.swift           Route, Belag, Verkehrsprognose, BRouter-Abfrage
+├── RoutePlanner.swift    Start/Ziel/Profil, Berechnung, Profilvergleich
+├── OSMMapView.swift      MKMapView: Folgen, Drehen, Track, Route, Wegpunkte
+├── TileRenderer.swift    eigener Kachel-Renderer mit Cache, Vorladen und Ersatzkacheln
+├── MapStyle.swift        Kartenstile
+└── Assets.xcassets       App-Icon (1024 × 1024)
 tools/
-└── make_icon.swift    erzeugt das App-Icon neu
+├── make_icon.swift       erzeugt das App-Icon neu
+├── setup-signing.sh      einmalig: eigener Schlüsselbund zum Signieren (für Builds per SSH)
+└── deploy.sh             bauen, signieren, auf iPhone/iPad installieren und starten
 docs/
-├── index.html         Web-App (GitHub Pages)
-└── img/tacho-icon.png Icon für den Home-Bildschirm
+├── index.html            Web-App (GitHub Pages)
+└── img/                  Icon und Screenshots
 ```
 
 Icon neu erzeugen (läuft auf macOS, auch ohne Xcode):
@@ -47,69 +65,47 @@ Dieselbe Anzeige gibt es als Web-App in `docs/index.html`. GitHub Pages veröffe
   erst ab iOS 18.4 zuverlässig.
 - Liefert der Browser keine Geschwindigkeit, wird sie aus Strecke und Zeit berechnet.
 
-## In Xcode öffnen
+## App bauen und aufs Gerät spielen
 
-Das Projekt `Tacho.xcodeproj` liegt bei. Es braucht **Xcode 16 oder neuer**. Der Ordner `Tacho/`
-ist als synchronisierte Gruppe eingebunden: Neue Dateien darin landen automatisch im Target.
+Es braucht **Xcode 16 oder neuer** und eine Apple-ID (kostenlos genügt; dann läuft die App
+7 Tage und muss danach neu aufgespielt werden). Der Ordner `Tacho/` ist als synchronisierte
+Gruppe eingebunden: Neue Dateien darin landen automatisch im Target.
 
-Schon gesetzt sind:
-- iOS 17.0 als Deployment Target, nur iPhone
-- nur Querformat (Landscape Left und Right)
-- `NSLocationWhenInUseUsageDescription`: „Die Geschwindigkeit wird über GPS ermittelt.“
-- Bundle-ID `com.ahojsenn.Tacho`, automatisches Signing
+Einmalig:
 
-Selbst erledigen musst du nur:
+1. Apple-ID in Xcode hinterlegen (*Einstellungen → Accounts*) und im Projekt das eigene Team
+   eintragen (`DEVELOPMENT_TEAM`). Ist die Bundle-ID `com.ahojsenn.Tacho` vergeben, eine eigene wählen.
+2. Gerät per Kabel verbinden, *Diesem Computer vertrauen*, **Entwicklermodus** einschalten
+   (*Einstellungen → Datenschutz & Sicherheit*).
+3. Wer per SSH bauen will: einmal `tools/setup-signing.sh` in einem Terminal **am Mac** ausführen
+   (der Export des Schlüssels braucht eine Bestätigung im Fenster).
 
-1. `Tacho.xcodeproj` doppelklicken.
-2. **Signing:** Target *Tacho* → *Signing & Capabilities* → *Team*: eigene Apple-ID wählen
-   (ggf. über *Add an Account…* in Xcode anmelden). Ist die Bundle-ID schon vergeben, eine
-   eigene eintragen.
-3. **Auf dem iPhone starten:** iPhone per Kabel verbinden, als Ziel wählen und ▶ drücken.
-   - Beim ersten Mal auf dem iPhone den **Entwicklermodus** aktivieren
-     (*Einstellungen → Datenschutz & Sicherheit → Entwicklermodus*).
-   - Dem Entwicklerzertifikat vertrauen
-     (*Einstellungen → Allgemein → VPN & Geräteverwaltung*).
+Danach:
 
-Das gewählte Team speichert Xcode in `project.pbxproj`. Diese Änderung kannst du committen.
+```sh
+tools/deploy.sh            # erstes verbundenes iPhone/iPad
+tools/deploy.sh <Geräte-ID> # bestimmtes Gerät (xcrun devicectl list devices)
+```
 
-Im Simulator lässt sich Bewegung über *Features → Location → City Bicycle Ride* testen.
+Beim ersten Start dem Entwickler vertrauen (*Einstellungen → Allgemein → VPN & Geräteverwaltung*).
+Auf Geräten mit Firmenprofil (MDM) kann iOS den Start selbst signierter Apps verweigern.
 
-## Annahmen
+## Hinweise
 
-- **Display an:** `isIdleTimerDisabled` folgt der `scenePhase`. Bei `.active` ist es `true`,
-  bei `.inactive` und `.background` ist es `false`. So wird der Wert beim Verlassen der App
-  zuverlässig zurückgesetzt.
-- **Ungültige Geschwindigkeit und Timeout:** Werte mit `speed < 0` werden ignoriert, wie in
-  der Vorgabe. Kommt **3 Sekunden** lang kein gültiger Wert, springt die Anzeige auf 0. Das gilt
-  auch, wenn das iPhone im Stand nur noch ungültige Werte oder gar keine Updates mehr liefert.
-  Die Dauer steht in `SpeedModel.staleTimeout`.
-- **Keine Glättung:** Die Werte von `CLLocation.speed` werden ungefiltert angezeigt.
-- **Ortungsparameter:** Zusätzlich zur Vorgabe gelten `distanceFilter = kCLDistanceFilterNone`
-  und `activityType = .fitness`.
-- **Karte nicht bedienbar:** `isUserInteractionEnabled = false`. Eine versehentliche Berührung
-  am Lenker beendet so nicht das Folgen des Standorts. Geht das Folgen trotzdem verloren, wird
-  `.follow` im Delegate wieder gesetzt.
-- **Zoomstufe:** Die Karte nutzt die Zoomstufe, die MapKit für `.follow` wählt. Die Kacheln
-  reichen bis Zoom 19 (`maximumZ = 19`).
-- **OSM-Kachelserver:** `tile.openstreetmap.org` ist für den privaten Gebrauch gedacht. Für eine
-  veröffentlichte App mit vielen Nutzern verlangt die
-  [Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/) einen eigenen oder
-  kommerziellen Kachelanbieter. Die Kacheln lädt `MKTileOverlay` mit dem Standard-User-Agent
-  der App. Ein Kachel-Cache über den URL-Cache des Systems hinaus ist nicht eingebaut.
-- **Apple-Logo / „Rechtliches“:** MapKit blendet beides trotz OSM-Kacheln weiterhin ein. Das
-  lässt sich nicht abschalten.
-- **Abgelehnte Berechtigung:** Die App zeigt einen kurzen Hinweis unter „km/h“. Sie öffnet die
-  Einstellungen nicht automatisch.
-- **Projekt von Hand erstellt:** `Tacho.xcodeproj` ist nicht mit Xcode erzeugt, sondern
-  nach dem Muster der Xcode-16-Vorlage geschrieben.
-- **App-Icon:** ein einzelnes 1024-px-Bild ohne Transparenz. Xcode leitet daraus alle Größen
-  ab. Es gibt keine eigenen Varianten für Dark Mode oder getönte Icons.
-- **Nebenläufigkeit:** `SpeedModel` ist `@MainActor`. Die Delegate-Methoden sind `nonisolated`
-  und wechseln mit `MainActor.assumeIsolated` auf den Main Actor. Das geht, weil der
-  `CLLocationManager` auf dem Main-Thread erzeugt wird. So kompiliert der Code ohne Warnungen
-  im Swift-5- und im Swift-6-Sprachmodus.
-- **Hintergrund-Tracking:** nicht enthalten, wie vorgegeben. Im Hintergrund stoppt iOS die
-  Ortung bei „When In Use“ selbst.
+- **Hintergrund:** Solange „Aufnahme“ an ist, ortet die App mit „Beim Verwenden“ weiter, auch bei
+  gesperrtem Bildschirm (blaue Anzeige in der Statusleiste). Bei „Pausiert“ endet die Ortung im Hintergrund.
+- **GPX-Dateien** liegen in der Dateien-App unter *Auf meinem iPhone/iPad → Tacho*.
+- **Kacheln:** Arbeitsspeicher plus bis zu 300 MB auf dem Gerät. Vorgeladen wird nur ein schmaler Rand
+  um den sichtbaren Ausschnitt; massenhaftes Vorladen verbietet die
+  [Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/). Für eine veröffentlichte
+  App mit vielen Nutzern braucht es einen eigenen oder kommerziellen Kachelanbieter.
+- **Routen:** öffentlicher Server `brouter.de`, der bei vielen Anfragen kurz bremst. Unterwegs wird
+  die Route nicht neu berechnet.
+- **Verkehrsprognose:** aus BRouters geschätzter Verkehrsklasse (1–7) bzw. der Straßenart, grob in
+  Kfz pro Minute tagsüber umgerechnet. Radwege zählen als autofrei, auch neben Hauptstraßen.
+  Zum Vergleichen von Routen gedacht, keine Zählung.
+- **Belag:** aus den OSM-Angaben `surface`, `highway` und `tracktype` der Route. Ohne Route keine Anzeige.
+- **Höhenmeter:** geglättet (Schwelle 3 m bei Routen, 5 m bei der GPS-Höhe des Tracks).
 
 ## Lizenz
 

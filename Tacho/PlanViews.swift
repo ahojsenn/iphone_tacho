@@ -1,0 +1,517 @@
+import SwiftUI
+import MapKit
+import Charts
+
+// MARK: - Adresssuche
+
+/// Ortssuche mit Vorschlägen beim Tippen (Apple-Kartendienst, ohne eigenen Schlüssel).
+@MainActor
+final class PlaceSearch: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+    @Published var query = "" { didSet { completer.queryFragment = query } }
+    @Published private(set) var results: [MKLocalSearchCompletion] = []
+
+    private let completer = MKLocalSearchCompleter()
+
+    init(near center: CLLocationCoordinate2D?) {
+        super.init()
+        completer.delegate = self
+        completer.resultTypes = [.address, .pointOfInterest]
+        if let center {
+            completer.region = MKCoordinateRegion(center: center, latitudinalMeters: 100_000, longitudinalMeters: 100_000)
+        }
+    }
+
+    nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        MainActor.assumeIsolated { results = completer.results }
+    }
+
+    nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {}
+
+    /// Ermittelt die Koordinate zu einem Vorschlag.
+    func resolve(_ completion: MKLocalSearchCompletion) async -> Waypoint? {
+        guard let item = try? await MKLocalSearch(request: .init(completion: completion)).start().mapItems.first else {
+            return nil
+        }
+        let coordinate: CLLocationCoordinate2D
+        if #available(iOS 26, *) {
+            coordinate = item.location.coordinate
+        } else {
+            coordinate = item.placemark.coordinate
+        }
+        return Waypoint(name: completion.title, coordinate: coordinate)
+    }
+}
+
+enum WaypointRole: String, Identifiable {
+    case start, destination
+    var id: String { rawValue }
+}
+
+/// Suchfenster für Start oder Ziel.
+struct PlaceSearchSheet: View {
+    let role: WaypointRole
+    let near: CLLocationCoordinate2D?
+    let onPick: (Waypoint?) -> Void   // nil = eigene Position (nur beim Start)
+
+    @StateObject private var search: PlaceSearch
+    @Environment(\.dismiss) private var dismiss
+    @State private var resolving = false
+
+    init(role: WaypointRole, near: CLLocationCoordinate2D?, onPick: @escaping (Waypoint?) -> Void) {
+        self.role = role
+        self.near = near
+        self.onPick = onPick
+        _search = StateObject(wrappedValue: PlaceSearch(near: near))
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if role == .start {
+                    Button {
+                        onPick(nil)
+                        dismiss()
+                    } label: {
+                        Label("Meine Position", systemImage: "location.fill")
+                    }
+                }
+                ForEach(search.results, id: \.self) { result in
+                    Button {
+                        Task {
+                            resolving = true
+                            if let wp = await search.resolve(result) {
+                                onPick(wp)
+                                dismiss()
+                            }
+                            resolving = false
+                        }
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(result.title).foregroundStyle(.primary)
+                            if !result.subtitle.isEmpty {
+                                Text(result.subtitle).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                if search.query.isEmpty {
+                    Text("Tipp: Punkte lassen sich auch setzen, indem man lange auf die Karte drückt.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .overlay { if resolving { ProgressView() } }
+            .searchable(text: $search.query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: role == .start ? "Start suchen" : "Ziel suchen")
+            .navigationTitle(role == .start ? "Start" : "Ziel")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
+            }
+        }
+    }
+}
+
+// MARK: - Planen: Eingabe oben
+
+struct PlanPanel: View {
+    @EnvironmentObject private var planner: RoutePlanner
+    let currentLocation: CLLocationCoordinate2D?
+    let onEdit: (WaypointRole) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            field(icon: "circle.fill", color: .green, text: planner.start?.name ?? "Meine Position", placeholder: false) {
+                onEdit(.start)
+            }
+            field(icon: "flag.checkered", color: .red, text: planner.destination?.name ?? "Ziel suchen …",
+                  placeholder: planner.destination == nil) {
+                onEdit(.destination)
+            }
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(RouteProfile.allCases) { p in
+                        Button {
+                            planner.profile = p
+                        } label: {
+                            if p == planner.profile {
+                                Label(p.name, systemImage: "checkmark")
+                            } else {
+                                Text(p.name)
+                            }
+                            if let r = planner.comparisons[p] {
+                                Text("\(r.trafficLevel.name) · ≈ \(Format.cars(r.carsPerMinute)) · \(Format.km(r.length)) · ↑ \(Int(r.ascent.rounded())) m")
+                            }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        planner.compareAll(currentLocation: currentLocation)
+                    } label: {
+                        Label(planner.isComparing ? "Vergleiche …" : "Alle Profile vergleichen", systemImage: "chart.bar.xaxis")
+                    }
+                    .disabled(planner.destination == nil || planner.isComparing)
+                } label: {
+                    HStack(spacing: 6) {
+                        Label(planner.profile.name, systemImage: "bicycle")
+                        if let r = planner.route {
+                            Circle().fill(r.trafficLevel.color).frame(width: 9, height: 9)
+                        }
+                    }
+                }
+                Button {
+                    planner.swap(currentLocation: currentLocation)
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+                .disabled(planner.destination == nil)
+                Spacer(minLength: 4)
+                if planner.destination != nil || planner.start != nil {
+                    Button("Löschen", role: .destructive) { planner.clear() }
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .foregroundStyle(.white)
+        .tint(.white)
+        .padding(12)
+        .frame(maxWidth: 420)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func field(icon: String, color: Color, text: String, placeholder: Bool,
+                       action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).foregroundStyle(color).frame(width: 20)
+                Text(text)
+                    .lineLimit(1)
+                    .foregroundStyle(placeholder ? .white.opacity(0.6) : .white)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Planen: Übersicht unten
+
+struct RouteSummaryPanel: View {
+    @EnvironmentObject private var planner: RoutePlanner
+    let onStart: () -> Void
+    let onRetry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if planner.isCalculating {
+                HStack(spacing: 8) {
+                    ProgressView().tint(.white)
+                    Text("Route wird berechnet …")
+                }
+            } else if let error = planner.errorText {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.69))
+                if planner.destination != nil {
+                    Button("Erneut versuchen", action: onRetry)
+                        .buttonStyle(OverlayButtonStyle())
+                }
+            }
+            if let route = planner.route, !planner.isCalculating {
+                HStack(spacing: 16) {
+                    stat(Format.km(route.length), "Strecke")
+                    stat("↑ \(Int(route.ascent.rounded())) m", "bergauf")
+                    stat(Format.duration(route.duration), "Fahrzeit")
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "car.fill")
+                    Text("\(route.trafficLevel.name.capitalizedFirst) · ≈ \(Format.cars(route.carsPerMinute))")
+                    Spacer(minLength: 0)
+                    Text("grobe Schätzung").font(.caption2).foregroundStyle(.white.opacity(0.6))
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(route.trafficLevel.color)
+                ElevationProfile(route: route, position: nil)
+                    .frame(height: 90)
+                SurfaceBar(route: route, showLegend: true)
+                TrafficBar(route: route, showLegend: true)
+                if planner.comparisons.count > 1 || planner.isComparing {
+                    ProfileComparison()
+                }
+                Button(action: onStart) {
+                    Label("Losfahren", systemImage: "bicycle")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color(red: 1, green: 0.54, blue: 0.12), in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(Color(red: 0.04, green: 0.08, blue: 0.13))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(12)
+        .frame(maxWidth: 520)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(value).font(.title3.weight(.bold)).monospacedDigit()
+            Text(label).font(.caption).foregroundStyle(.white.opacity(0.7))
+        }
+    }
+}
+
+// MARK: - Fahren: Anzeige unten
+
+struct RideInfoPanel: View {
+    @EnvironmentObject private var speedModel: SpeedModel
+    @EnvironmentObject private var track: TrackRecorder
+    @EnvironmentObject private var planner: RoutePlanner
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                if let alt = altitude {
+                    Label("\(Int(alt.rounded())) m", systemImage: "mountain.2.fill")
+                }
+                Label("\(Int(track.ascent.rounded())) m", systemImage: "arrow.up.right")
+            }
+            .font(.headline.monospacedDigit())
+
+            if let route = planner.route, let loc = speedModel.location,
+               let pos = route.locate(loc.coordinate) {
+                if pos.offRoute > 60 {
+                    Label("Abseits der Route (\(Int(pos.offRoute)) m)", systemImage: "arrow.triangle.turn.up.right.diamond")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.69))
+                } else {
+                    let surface = route.surface(at: pos.distance)
+                    HStack(spacing: 12) {
+                        Text("noch \(Format.km(route.length - pos.distance))")
+                        Text("↑ \(Int((route.ascent - route.points[pos.index].ascent).rounded())) m")
+                        HStack(spacing: 4) {
+                            Circle().fill(surface.color).frame(width: 10, height: 10)
+                            Text(surface.name)
+                        }
+                        if let cars = route.traffic(at: pos.distance) {
+                            let level = TrafficLevel(carsPerMinute: cars)
+                            HStack(spacing: 4) {
+                                Image(systemName: "car.fill").foregroundStyle(level.color)
+                                Text(level.name)
+                            }
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                }
+                ElevationProfile(route: route, position: pos.offRoute > 60 ? nil : pos.distance)
+                    .frame(width: 260, height: 54)
+                SurfaceBar(route: route, showLegend: false)
+                    .frame(width: 260)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(10)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var altitude: Double? {
+        guard let loc = speedModel.location, (0...30).contains(loc.verticalAccuracy) else { return nil }
+        return loc.altitude
+    }
+}
+
+// MARK: - Höhenprofil und Belag
+
+struct ElevationProfile: View {
+    let route: Route
+    /// Eigene Position als Strecke ab Start (Meter), wird als Linie markiert.
+    let position: Double?
+
+    private struct Sample: Identifiable {
+        let id: Int
+        let km: Double
+        let ele: Double
+    }
+
+    private var samples: [Sample] {
+        let pts = route.points.filter { $0.ele != nil }
+        guard !pts.isEmpty else { return [] }
+        let step = max(1, pts.count / 300)
+        return stride(from: 0, to: pts.count, by: step).map { i in
+            Sample(id: i, km: pts[i].dist / 1000, ele: pts[i].ele!)
+        }
+    }
+
+    var body: some View {
+        let data = samples
+        let lo = (data.map(\.ele).min() ?? 0)
+        let hi = max((data.map(\.ele).max() ?? 1), lo + 20)
+        let floor = lo - (hi - lo) * 0.1
+        Chart {
+            ForEach(data) { s in
+                AreaMark(x: .value("km", s.km), yStart: .value("Boden", floor), yEnd: .value("Höhe", s.ele))
+                    .foregroundStyle(.linearGradient(colors: [Color(red: 1, green: 0.54, blue: 0.12).opacity(0.7),
+                                                              Color(red: 1, green: 0.54, blue: 0.12).opacity(0.15)],
+                                                     startPoint: .top, endPoint: .bottom))
+                LineMark(x: .value("km", s.km), y: .value("Höhe", s.ele))
+                    .foregroundStyle(Color(red: 1, green: 0.54, blue: 0.12))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+            }
+            if let position {
+                RuleMark(x: .value("Position", position / 1000))
+                    .foregroundStyle(.white)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+        }
+        .chartXScale(domain: 0...max(route.length / 1000, 0.1))
+        .chartYScale(domain: floor...hi)
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { v in
+                AxisValueLabel { if let km = v.as(Double.self) { Text("\(km, specifier: "%.0f") km") } }
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+                AxisGridLine().foregroundStyle(.white.opacity(0.15))
+                AxisValueLabel { if let m = v.as(Double.self) { Text("\(Int(m)) m") } }
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+        }
+    }
+}
+
+/// Farbstreifen der Wegbeschaffenheit entlang der Route, optional mit Anteilen.
+struct SurfaceBar: View {
+    let route: Route
+    let showLegend: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Canvas { ctx, size in
+                let total = max(route.length, 1)
+                for s in route.segments {
+                    let x0 = s.from / total * size.width
+                    let x1 = s.to / total * size.width
+                    ctx.fill(Path(CGRect(x: x0, y: 0, width: max(x1 - x0, 0.5), height: size.height)),
+                             with: .color(s.surface.color))
+                }
+            }
+            .frame(height: 8)
+            .clipShape(Capsule())
+
+            if showLegend {
+                let total = max(route.length, 1)
+                HStack(spacing: 10) {
+                    ForEach(route.surfaceShares, id: \.surface) { share in
+                        HStack(spacing: 4) {
+                            Circle().fill(share.surface.color).frame(width: 8, height: 8)
+                            Text("\(share.surface.name) \(Int((share.meters / total * 100).rounded())) %")
+                        }
+                    }
+                }
+                .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            }
+        }
+    }
+}
+
+/// Farbstreifen der Verkehrsprognose entlang der Route, optional mit Anteilen.
+struct TrafficBar: View {
+    let route: Route
+    let showLegend: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Canvas { ctx, size in
+                let total = max(route.length, 1)
+                for s in route.segments {
+                    let x0 = s.from / total * size.width
+                    let x1 = s.to / total * size.width
+                    ctx.fill(Path(CGRect(x: x0, y: 0, width: max(x1 - x0, 0.5), height: size.height)),
+                             with: .color(TrafficLevel(carsPerMinute: s.traffic ?? 0).color))
+                }
+            }
+            .frame(height: 8)
+            .clipShape(Capsule())
+
+            if showLegend {
+                let total = max(route.length, 1)
+                HStack(spacing: 10) {
+                    ForEach(route.trafficShares, id: \.level) { share in
+                        HStack(spacing: 4) {
+                            Circle().fill(share.level.color).frame(width: 8, height: 8)
+                            Text("\(share.level.name) \(Int((share.meters / total * 100).rounded())) %")
+                        }
+                    }
+                }
+                .font(.caption)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            }
+        }
+    }
+}
+
+/// Übersicht der bereits berechneten Profile; Antippen wählt das Profil.
+struct ProfileComparison: View {
+    @EnvironmentObject private var planner: RoutePlanner
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Vergleich").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
+                if planner.isComparing { ProgressView().controlSize(.mini).tint(.white) }
+            }
+            ForEach(RouteProfile.allCases) { p in
+                if let r = planner.comparisons[p] {
+                    Button {
+                        planner.profile = p
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: p == planner.profile ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(p == planner.profile ? Color(red: 1, green: 0.54, blue: 0.12) : .white.opacity(0.5))
+                            Text(p.name).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(Format.km(r.length))
+                            Text("↑ \(Int(r.ascent.rounded()))")
+                            HStack(spacing: 3) {
+                                Circle().fill(r.trafficLevel.color).frame(width: 8, height: 8)
+                                Text(Format.cars(r.carsPerMinute))
+                            }
+                            .frame(minWidth: 86, alignment: .trailing)
+                        }
+                        .font(.caption.monospacedDigit())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+enum Format {
+    static func cars(_ perMinute: Double) -> String {
+        perMinute.formatted(.number.precision(.fractionLength(perMinute < 10 ? 1 : 0))) + " Kfz/min"
+    }
+
+    static func km(_ meters: Double) -> String {
+        let km = meters / 1000
+        return (km < 10 ? km.formatted(.number.precision(.fractionLength(1)))
+                        : km.formatted(.number.precision(.fractionLength(0)))) + " km"
+    }
+
+    static func duration(_ seconds: Double) -> String {
+        let minutes = Int((seconds / 60).rounded())
+        return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(String(format: "%02d", minutes % 60)) min"
+    }
+}
