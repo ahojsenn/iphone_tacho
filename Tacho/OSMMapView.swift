@@ -20,7 +20,16 @@ struct OSMMapView: UIViewRepresentable {
     /// Beim Planen: weitere verglichene Routen, dünner unter der gewählten.
     var alternatives: [Route] = []
     /// Während der Berechnung: Luftlinie Start–Ziel; die Karte zeigt sofort dieses Gebiet.
-    var pending: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)? = nil
+    var pending: [CLLocationCoordinate2D]? = nil
+    /// Grobplanung: Luftlinien über diese Punkte (Start, Zwischenhalte, Ziel).
+    var roughPoints: [CLLocationCoordinate2D] = []
+    /// Selbst gesetzte Zwischenhalte: nummeriert, verschiebbar, antippbar.
+    var vias: [Waypoint] = []
+    /// Tipp auf die Karte (Grobplanung: Zwischenhalt setzen).
+    var onTapMap: ((CLLocationCoordinate2D) -> Void)? = nil
+    /// Zwischenhalt verschoben bzw. angetippt.
+    var onMoveVia: ((Int, CLLocationCoordinate2D) -> Void)? = nil
+    var onSelectVia: ((Int) -> Void)? = nil
     /// Tipp auf eine verglichene Route.
     var onSelectProfile: ((RouteProfile) -> Void)? = nil
     /// Etappenziele (ohne das Ziel selbst), nummeriert ab 1.
@@ -67,6 +76,12 @@ struct OSMMapView: UIViewRepresentable {
             g.delegate = context.coordinator
             mapView.addGestureRecognizer(g)
         }
+        // Einfacher Tipp erst, wenn es kein Doppeltipp (Zoomen) ist.
+        for v in [mapView] + mapView.subviews + mapView.subviews.flatMap(\.subviews) {
+            for r in v.gestureRecognizers ?? [] where (r as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 {
+                tap.require(toFail: r)
+            }
+        }
         return mapView
     }
 
@@ -76,6 +91,11 @@ struct OSMMapView: UIViewRepresentable {
         c.updateTrack(on: mapView, points: track)
         c.onLongPress = onLongPress
         c.onSelectProfile = onSelectProfile
+        c.onTapMap = onTapMap
+        c.onMoveVia = onMoveVia
+        c.onSelectVia = onSelectVia
+        c.updateRough(on: mapView, points: fitRoute ? roughPoints : [])
+        c.updateVias(on: mapView, vias: fitRoute ? vias : [])
         c.updateAlternatives(on: mapView, routes: fitRoute ? alternatives : [])
         c.updatePending(on: mapView, pending: fitRoute ? pending : nil, insets: fitInsets)
         c.updateRoute(on: mapView, route: route, fit: fitRoute, insets: fitInsets)
@@ -199,10 +219,23 @@ struct OSMMapView: UIViewRepresentable {
             }
         }
 
-        /// Tipp nahe einer verglichenen Route wählt deren Profil.
+        var onTapMap: ((CLLocationCoordinate2D) -> Void)?
+
+        /// Tipp nahe einer verglichenen Route wählt deren Profil; sonst Tipp auf die Karte.
         @objc func tapped(_ g: UITapGestureRecognizer) {
-            guard let mapView = g.view as? MKMapView, let onSelectProfile, !altLines.isEmpty else { return }
+            guard let mapView = g.view as? MKMapView else { return }
             let p = g.location(in: mapView)
+            // Tipp auf eine Markierung zählt nicht als Tipp auf die Karte.
+            if let hit = mapView.hitTest(p, with: nil),
+               sequence(first: hit, next: { $0.superview }).contains(where: { $0 is MKAnnotationView }) { return }
+            if let onSelectProfile, let profile = nearestAlternative(to: p, in: mapView) {
+                onSelectProfile(profile)
+                return
+            }
+            onTapMap?(mapView.convert(p, toCoordinateFrom: mapView))
+        }
+
+        private func nearestAlternative(to p: CGPoint, in mapView: MKMapView) -> RouteProfile? {
             var best: (RouteProfile, CGFloat)?
             for line in altLines {
                 let pts = line.points()
@@ -216,7 +249,63 @@ struct OSMMapView: UIViewRepresentable {
                     prev = q
                 }
             }
-            if let best { onSelectProfile(best.0) }
+            return best?.0
+        }
+
+        // MARK: Grobplanung
+
+        private var roughLines: [RoughLine] = []
+        private var roughKey = ""
+
+        func updateRough(on mapView: MKMapView, points: [CLLocationCoordinate2D]) {
+            let key = points.map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }.joined(separator: ";")
+            guard key != roughKey else { return }
+            roughKey = key
+            mapView.removeOverlays(roughLines)
+            roughLines = []
+            guard points.count > 1 else { return }
+            for k in 1..<points.count {
+                var coords = [points[k - 1], points[k]]
+                let line = RoughLine(coordinates: &coords, count: 2)
+                line.isLong = RoutePlanner.distance(points[k - 1], points[k]) > RoutePlanner.roughKm * 1000
+                roughLines.append(line)
+            }
+            mapView.addOverlays(roughLines, level: .aboveLabels)
+        }
+
+        var onMoveVia: ((Int, CLLocationCoordinate2D) -> Void)?
+        var onSelectVia: ((Int) -> Void)?
+        private var viaAnnotations: [ViaAnnotation] = []
+
+        func updateVias(on mapView: MKMapView, vias: [Waypoint]) {
+            let same = vias.count == viaAnnotations.count && zip(vias, viaAnnotations).allSatisfy {
+                $0.0.lat == $0.1.coordinate.latitude && $0.0.lon == $0.1.coordinate.longitude && $0.0.name == $0.1.name
+            }
+            guard !same else { return }
+            mapView.removeAnnotations(viaAnnotations)
+            viaAnnotations = vias.enumerated().map { ViaAnnotation(index: $0.offset, waypoint: $0.element) }
+            mapView.addAnnotations(viaAnnotations)
+        }
+
+        func mapView(_ mapView: MKMapView, annotationView view: MKAnnotationView,
+                     didChange newState: MKAnnotationView.DragState, fromOldState oldState: MKAnnotationView.DragState) {
+            switch newState {
+            case .starting:
+                view.dragState = .dragging
+            case .ending, .canceling:
+                view.dragState = .none
+                if newState == .ending, let via = view.annotation as? ViaAnnotation {
+                    onMoveVia?(via.index, via.coordinate)
+                }
+            default:
+                break
+            }
+        }
+
+        func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+            guard let via = view.annotation as? ViaAnnotation else { return }
+            mapView.deselectAnnotation(via, animated: false)
+            onSelectVia?(via.index)
         }
 
         /// Abstand eines Punkts von einer Strecke (Bildschirmpunkte).
@@ -232,15 +321,14 @@ struct OSMMapView: UIViewRepresentable {
         private var pendingLine: PendingLine?
         private var pendingKey: String?
 
-        func updatePending(on mapView: MKMapView, pending: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?, insets: UIEdgeInsets) {
-            let key = pending.map { String(format: "%.5f,%.5f>%.5f,%.5f", $0.from.latitude, $0.from.longitude, $0.to.latitude, $0.to.longitude) }
+        func updatePending(on mapView: MKMapView, pending: [CLLocationCoordinate2D]?, insets: UIEdgeInsets) {
+            let key = pending.map { $0.map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }.joined(separator: ">") }
             guard key != pendingKey else { return }
             pendingKey = key
             if let pendingLine { mapView.removeOverlay(pendingLine) }
             pendingLine = nil
-            guard let pending else { return }
-            var coords = [pending.from, pending.to]
-            let line = PendingLine(coordinates: &coords, count: 2)
+            guard var coords = pending, coords.count > 1 else { return }
+            let line = PendingLine(coordinates: &coords, count: coords.count)
             mapView.addOverlay(line, level: .aboveLabels)
             pendingLine = line
             // Gleich das Gebiet zwischen Start und Ziel zeigen, nicht erst nach der Antwort des Servers.
@@ -329,6 +417,25 @@ struct OSMMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let via = annotation as? ViaAnnotation {
+                let view = MKAnnotationView(annotation: via, reuseIdentifier: nil)
+                let label = UILabel(frame: CGRect(x: 0, y: 0, width: 28, height: 28))
+                label.text = "\(via.index + 1)"
+                label.font = .boldSystemFont(ofSize: 14)
+                label.textAlignment = .center
+                label.textColor = .white
+                label.backgroundColor = UIColor(red: 0.17, green: 0.44, blue: 0.84, alpha: 1)
+                label.layer.cornerRadius = 14
+                label.layer.borderWidth = 2
+                label.layer.borderColor = UIColor.white.cgColor
+                label.clipsToBounds = true
+                view.addSubview(label)
+                view.frame = label.frame
+                view.isDraggable = true
+                view.canShowCallout = false
+                view.displayPriority = .required
+                return view
+            }
             if let st = annotation as? StageAnnotation {
                 let view = MKAnnotationView(annotation: st, reuseIdentifier: nil)
                 let label = UILabel(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
@@ -412,6 +519,14 @@ struct OSMMapView: UIViewRepresentable {
             if let layer = overlay as? TileLayer {
                 return TileRenderer(layer: layer)
             }
+            if let line = overlay as? RoughLine {
+                let r = MKPolylineRenderer(polyline: line)
+                r.strokeColor = line.isLong ? UIColor(red: 1, green: 0.54, blue: 0.12, alpha: 1)
+                                            : UIColor(red: 0.17, green: 0.44, blue: 0.84, alpha: 1)
+                r.lineWidth = 4
+                r.lineDashPattern = [8, 6]
+                return r
+            }
             if let line = overlay as? PendingLine {
                 let r = MKPolylineRenderer(polyline: line)
                 r.strokeColor = UIColor(white: 0.2, alpha: 0.6)
@@ -463,6 +578,24 @@ final class StageAnnotation: NSObject, MKAnnotation {
     init(number: Int, coordinate: CLLocationCoordinate2D) {
         self.number = number
         self.coordinate = coordinate
+    }
+}
+
+/// Luftlinie zwischen zwei Punkten der Grobplanung; lang = über `RoutePlanner.roughKm`.
+final class RoughLine: MKPolyline {
+    var isLong = false
+}
+
+/// Zwischenhalt auf der Karte; verschiebbar.
+final class ViaAnnotation: NSObject, MKAnnotation {
+    let index: Int
+    let name: String
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+    var title: String? { name }
+    init(index: Int, waypoint: Waypoint) {
+        self.index = index
+        self.name = waypoint.name
+        self.coordinate = waypoint.coordinate
     }
 }
 

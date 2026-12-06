@@ -134,6 +134,21 @@
   .stages .num, .stageMark { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px;
                    border-radius:50%; background:#fff; color:#222; font-size:12px; font-weight:700; }
   .stageMark { border:2px solid #333; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  .viaMark { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%;
+             background:#2b6fd6; color:#fff; font-size:12px; font-weight:700; border:2px solid #fff;
+             box-shadow:0 1px 4px rgba(0,0,0,.4); flex-shrink:0; cursor:pointer; }
+  .viaMark.start { background:#2fb35a; } .viaMark.dest { background:#e0392f; }
+  .rough { display:flex; flex-direction:column; }
+  .rpt { display:flex; align-items:center; gap:10px; font-size:15px; min-height:26px; }
+  .rpt .link { padding:2px 6px; }
+  .rpt .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .rleg { display:flex; align-items:center; gap:10px; margin-left:10px; padding:2px 0 2px 20px; border-left:2px dashed rgba(255,255,255,.35);
+          font-size:13px; min-height:22px; font-variant-numeric:tabular-nums; }
+  .rleg.long { border-left-color:var(--orange); }
+  .rleg.long .rkm, .rleg .rask { color:var(--orange); font-weight:600; }
+  .rleg .rask { flex:1; }
+  .btn.small { padding:2px 10px; font-size:13px; }
+  #calcRough { border:0; border-radius:12px; padding:11px; font-size:17px; font-weight:700; background:var(--orange); color:#0b1522; }
   .swatch { display:inline-block; width:16px; height:4px; border-radius:2px; }
   .compare button { display:flex; gap:8px; align-items:center; background:none; border:0; padding:2px 0; text-align:left; }
   .compare .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -357,6 +372,9 @@ map.on("load", () => {
   map.addSource("track", { type: "geojson", data: emptyLine });
   map.addSource("alts", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addSource("pending", { type: "geojson", data: emptyLine });
+  map.addSource("rough", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "rough", type: "line", source: "rough",
+    paint: { "line-color": ["case", ["get", "long"], "#ff8a1f", "#2b6fd6"], "line-width": 4, "line-dasharray": [2, 1.5] } });
   map.addLayer({ id: "pending", type: "line", source: "pending",
     paint: { "line-color": "#333", "line-opacity": 0.6, "line-width": 3, "line-dasharray": [2, 2] } });
   map.addLayer({ id: "alts", type: "line", source: "alts",
@@ -371,6 +389,13 @@ map.on("load", () => {
     paint: { "line-color": "#ff8a1f", "line-opacity": 0.85, "line-width": 5 } });
   redrawTrack();
   showRoute();
+  showRough();
+  // Grobplanung: Tipp auf die Karte setzt einen Zwischenhalt.
+  map.on("click", (e) => {
+    if (mode !== "plan" || !plan.rough || !plan.dest || !$("menu").hidden) return;
+    if (map.queryRenderedFeatures(e.point, { layers: ["alts-hit"] }).length) return;
+    addVia({ lat: e.lngLat.lat, lon: e.lngLat.lng });
+  });
   // Tipp auf eine verglichene Route wählt deren Profil.
   map.on("click", "alts-hit", (e) => {
     if (mode !== "plan" || !e.features.length) return;
@@ -808,13 +833,13 @@ async function fetchSpan(a, b, fixedEnd, profile, depth) {
 }
 
 /** Teilstücke zu einer Route zusammensetzen (Strecke, Höhenmeter, Abschnitte, Zeit). */
-function joinLegs(legs, profile) {
+function joinLegs(legs, profile, cutSpikes = true) {
   const points = [], segments = [];
   let rawLength = 0, rawDuration = 0;
   legs.forEach((leg, li) => {
     rawLength += routeLength(leg); rawDuration += leg.duration;
     let skip = 0;   // so viele Punkte am Anfang des Teilstücks fallen weg
-    if (li) {
+    if (li && cutSpikes) {
       // Stichfahrt am Zwischenpunkt? Dann das Stück hin und zurück herausschneiden.
       const cut = findSpike(points, leg.points);
       if (cut) {
@@ -948,7 +973,9 @@ function locate(r, here) {
 // Planer: Start, Ziel, Profil, Route, Profilvergleich
 // =====================================================================
 const PLAN_KEY = "tacho.plan.v1";
-const plan = Object.assign({ start: null, dest: null, profile: "trekking", route: null, stageKm: 0 }, store.get(PLAN_KEY, {}));
+const plan = Object.assign({ start: null, dest: null, profile: "trekking", route: null, stageKm: 0, vias: [], rough: false },
+  store.get(PLAN_KEY, {}));
+if (!Array.isArray(plan.vias)) plan.vias = [];
 let progress = null;   // { i, n } während einer Berechnung in Teilstücken
 let orsWarning = null; // Hinweis, falls der Leitweg über openrouteservice nicht geklappt hat
 const STAGES = [
@@ -978,20 +1005,102 @@ let comparisons = {}, compareErrors = {}, compKey = null, calcToken = 0, compTok
 let summaryOpen = store.get("tacho.summaryOpen", false);   // Details der Übersicht ausgeklappt
 
 function savePlan() {
-  store.set(PLAN_KEY, { start: plan.start, dest: plan.dest, profile: plan.profile, route: plan.route, stageKm: plan.stageKm });
+  store.set(PLAN_KEY, { start: plan.start, dest: plan.dest, profile: plan.profile, route: plan.route, stageKm: plan.stageKm,
+                       vias: plan.vias, rough: plan.rough });
 }
 const myPosition = () => (lastFix ? { name: "Meine Position", lat: lastFix.lat, lon: lastFix.lon } : null);
 
+// --- Grobplanung: Ab ROUGH_KM Luftlinie erst Zwischenhalte setzen, dann rechnen ---
+const ROUGH_KM = 75;
+const DETOUR = 1.25;   // Wegstrecke ist meist etwa ein Viertel länger als die Luftlinie
+
+/** Start, Zwischenhalte und Ziel in Reihenfolge (ohne Start: nur, wenn die Position bekannt ist). */
+function planPoints() {
+  const from = plan.start || myPosition();
+  return from && plan.dest ? [from, ...plan.vias, plan.dest] : [];
+}
+
+/** Bester Platz für einen neuen Zwischenhalt: dort, wo er den kleinsten Umweg erzeugt. */
+function viaInsertIndex(p) {
+  const pts = planPoints();
+  let best = 0, bestCost = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const cost = distance(pts[i - 1], p) + distance(p, pts[i]) - distance(pts[i - 1], pts[i]);
+    if (cost < bestCost) { bestCost = cost; best = i - 1; }
+  }
+  return best;
+}
+
+/** Zwischenhalt einfügen; `at` = Position in plan.vias (sonst passend eingereiht). */
+function addVia(p, at) {
+  const via = { name: p.name || "Zwischenhalt", lat: p.lat, lon: p.lon };
+  plan.vias.splice(at ?? viaInsertIndex(via), 0, via);
+  if (!p.name) nameVia(via);
+  viasChanged();
+}
+
+function removeVia(i) {
+  plan.vias.splice(i, 1);
+  viasChanged();
+}
+
+function viasChanged() {
+  plan.route = null;
+  savePlan();
+  if (plan.rough) { renderPlan(); showRough(); showMarkers(); } else calculate();
+}
+
+/** Ortsname zu einem Zwischenhalt (Photon, umgekehrte Suche). */
+async function nameVia(via) {
+  try {
+    const res = await fetch(`https://photon.komoot.io/reverse?lat=${via.lat}&lon=${via.lon}&lang=de&limit=1`);
+    const f = (await res.json()).features[0];
+    if (!f) return;
+    const q = f.properties;
+    via.name = q.city || q.town || q.village || q.name || q.county || "Zwischenhalt";
+    savePlan(); renderPlan(); showMarkers();
+  } catch {}
+}
+
+function enterRough() {
+  calcToken++; calculating = false; progress = null; planError = null;
+  plan.rough = true;
+  savePlan(); showPending(null); renderPlan(); showRoute(); showRough(true);
+}
+function leaveRough() {
+  plan.rough = false;
+  savePlan(); showRough(); calculate();
+}
+
 /** Vergleich gilt nur für dieselben Punkte (auf etwa 10 m genau). */
 function prepareComparisons(from, to) {
-  const key = [from.lat, from.lon, to.lat, to.lon].map((v) => v.toFixed(4)).join(",");
+  const key = [from, ...plan.vias, to].flatMap((q) => [q.lat, q.lon]).map((v) => v.toFixed(4)).join(",");
   if (key !== compKey) { compKey = key; comparisons = {}; compareErrors = {}; comparing = false; compToken++; }
+}
+
+/**
+ * Route über alle Punkte: jeden Abschnitt einzeln (lange in Teilstücken), dann zusammengesetzt.
+ * An selbst gesetzten Zwischenhalten wird nichts herausgeschnitten.
+ */
+async function fetchPlanRoute(from, profile, onProgress, guide) {
+  if (!plan.vias.length) return fetchRoute(from, plan.dest, profile, onProgress, guide);
+  const pts = [from, ...plan.vias, plan.dest], parts = [];
+  for (let k = 1; k < pts.length; k++) {
+    if (onProgress) onProgress(0, 0, k, pts.length - 1);
+    parts.push(await fetchRoute(pts[k - 1], pts[k], profile,
+      onProgress ? (i, n) => onProgress(i, n, k, pts.length - 1) : null));
+  }
+  const r = joinLegs(parts, profile, false);
+  r.legs = parts.reduce((n, q) => n + (q.legs || 1), 0);
+  r.sections = parts.length;
+  return r;
 }
 
 async function calculate() {
   if (!plan.dest) { renderPlan(); return; }
   const from = plan.start || myPosition();
   if (!from) { planError = "Eigene Position noch unbekannt. Start bitte selbst wählen."; renderPlan(); return; }
+  if (plan.rough) { calculating = false; planError = null; renderPlan(); showRough(true); return; }
   prepareComparisons(from, plan.dest);
   planError = null;
   const cached = comparisons[plan.profile];
@@ -999,13 +1108,13 @@ async function calculate() {
   const token = ++calcToken, profile = plan.profile;
   calculating = true; orsWarning = null; renderPlan();
   // Schon während der Berechnung das Gebiet zwischen Start und Ziel zeigen.
-  showPending(from, plan.dest);
-  if (mode === "plan") fitPoints([[from.lon, from.lat], [plan.dest.lon, plan.dest.lat]], 15);
+  showPending(planPoints());
+  if (mode === "plan") fitPoints(planPoints().map((q) => [q.lon, q.lat]), 15);
   try {
     const guide = Object.values(comparisons)[0];
-    const r = await fetchRoute(from, plan.dest, profile, (i, n) => {
+    const r = await fetchPlanRoute(from, profile, (i, n, k, m) => {
       if (token !== calcToken) return;
-      progress = { i, n }; renderPlan();
+      progress = { i, n, k, m }; renderPlan();
     }, guide);
     if (token !== calcToken) return;
     comparisons[profile] = r;
@@ -1034,7 +1143,7 @@ async function compareAll() {
     if (token !== compToken) return;
     if (comparisons[p.id]) continue;
     try {
-      comparisons[p.id] = await fetchRoute(from, plan.dest, p.id, null, plan.route || Object.values(comparisons)[0]);
+      comparisons[p.id] = await fetchPlanRoute(from, p.id, null, plan.route || Object.values(comparisons)[0]);
       showAlternatives();
     }
     catch (e) { if (token !== compToken) return; compareErrors[p.id] = e.message; }
@@ -1047,9 +1156,9 @@ async function compareAll() {
 
 function clearPlan() {
   calcToken++; compToken++;
-  Object.assign(plan, { start: null, dest: null, route: null });
+  Object.assign(plan, { start: null, dest: null, route: null, vias: [], rough: false });
   comparisons = {}; compareErrors = {}; compKey = null; calculating = false; comparing = false; planError = null;
-  showPending(null);
+  showPending(null); showRough();
   savePlan(); showRoute(); renderPlan(); renderRideInfo();
 }
 
@@ -1062,6 +1171,12 @@ function setWaypoint(role, wp) {
   if (wp && !other && mode === "plan") {
     map.flyTo({ center: [wp.lon, wp.lat], zoom: 13, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
   }
+  // Lange Strecke ohne Zwischenhalte: erst grob planen.
+  const from = plan.start || myPosition();
+  if (plan.dest && from && !plan.vias.length && distance(from, plan.dest) > ROUGH_KM * 1000) plan.rough = true;
+  plan.route = null;
+  savePlan();
+  if (plan.rough) { showRoute(); renderPlan(); showRough(true); return; }
   calculate();
 }
 
@@ -1069,9 +1184,31 @@ function setWaypoint(role, wp) {
 const startMarker = new maplibregl.Marker({ color: "#2fb35a" });
 const destMarker = new maplibregl.Marker({ color: "#e0392f" });
 
+let viaMarkers = [], viaDragged = false;
 function showMarkers() {
   if (plan.start) startMarker.setLngLat([plan.start.lon, plan.start.lat]).addTo(map); else startMarker.remove();
   if (plan.dest) destMarker.setLngLat([plan.dest.lon, plan.dest.lat]).addTo(map); else destMarker.remove();
+  // Zwischenhalte: nummeriert, verschiebbar, Tipp öffnet ein Menü zum Löschen.
+  viaMarkers.forEach((m) => m.remove());
+  viaMarkers = mode !== "plan" ? [] : plan.vias.map((v, i) => {
+    const el = document.createElement("div");
+    el.className = "viaMark";
+    el.textContent = i + 1;
+    el.title = v.name;
+    const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([v.lon, v.lat]).addTo(map);
+    m.on("dragstart", () => { viaDragged = true; });
+    m.on("drag", () => { const ll = m.getLngLat(); v.lat = ll.lat; v.lon = ll.lng; showRough(); });
+    m.on("dragend", () => { v.name = "Zwischenhalt"; nameVia(v); viasChanged(); setTimeout(() => (viaDragged = false), 300); });
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (viaDragged) return;
+      openMenu({ x: e.clientX, y: e.clientY }, [
+        { title: `Zwischenhalt ${i + 1}: ${v.name}` },
+        { label: "🗑 Zwischenhalt löschen", action: () => removeVia(i) },
+      ]);
+    });
+    return m;
+  });
 }
 
 const lineOf = (r) => ({ type: "Feature", properties: { profile: r.profile, color: profileOf(r.profile).color },
@@ -1081,7 +1218,7 @@ let stageMarkers = [];
 function showStages() {
   stageMarkers.forEach((m) => m.remove());
   stageMarkers = [];
-  if (mode !== "plan" || !plan.route) return;
+  if (mode !== "plan" || !plan.route || plan.rough) return;
   for (const st of stagesOf(plan.route, plan.stageKm).slice(0, -1)) {
     const el = document.createElement("div");
     el.className = "stageMark";
@@ -1096,8 +1233,10 @@ function showRoute(fit) {
   showStages();
   const src = map.getSource && map.getSource("route");
   if (!src) return;
-  src.setData(plan.route ? lineOf(plan.route) : emptyLine);
-  if (plan.route) map.setPaintProperty("route", "line-color", profileOf(plan.route.profile).color);
+  // In der Grobplanung keine (alte) Route zeigen, nur die Luftlinien.
+  const shown = plan.rough ? null : plan.route;
+  src.setData(shown ? lineOf(shown) : emptyLine);
+  if (shown) map.setPaintProperty("route", "line-color", profileOf(shown.profile).color);
   showAlternatives();
   if (fit && mode === "plan" && plan.route) fitRoute();
 }
@@ -1106,17 +1245,30 @@ function showRoute(fit) {
 function showAlternatives() {
   const src = map.getSource && map.getSource("alts");
   if (!src) return;
-  const alts = mode === "plan" && plan.route
+  const alts = mode === "plan" && plan.route && !plan.rough
     ? PROFILES.filter((p) => p.id !== plan.route.profile && comparisons[p.id]).map((p) => lineOf(comparisons[p.id])) : [];
   src.setData({ type: "FeatureCollection", features: alts });
 }
 
-/** Gestrichelte Luftlinie zwischen Start und Ziel, solange die Route berechnet wird. */
-function showPending(from, to) {
+/** Gestrichelte Luftlinie über die Punkte, solange die Route berechnet wird. */
+function showPending(pts) {
   const src = map.getSource && map.getSource("pending");
   if (!src) return;
-  src.setData(from && to ? { type: "Feature", properties: {}, geometry: { type: "LineString",
-    coordinates: [[from.lon, from.lat], [to.lon, to.lat]] } } : emptyLine);
+  src.setData(pts && pts.length > 1 ? { type: "Feature", properties: {}, geometry: { type: "LineString",
+    coordinates: pts.map((q) => [q.lon, q.lat]) } } : emptyLine);
+}
+
+/** Grobplanung: Luftlinien zwischen den Punkten, lange Abschnitte orange. */
+function showRough(fit) {
+  const src = map.getSource && map.getSource("rough");
+  if (!src) return;
+  const pts = mode === "plan" && plan.rough ? planPoints() : [], features = [];
+  for (let i = 1; i < pts.length; i++) {
+    features.push({ type: "Feature", properties: { long: distance(pts[i - 1], pts[i]) > ROUGH_KM * 1000 },
+      geometry: { type: "LineString", coordinates: [[pts[i - 1].lon, pts[i - 1].lat], [pts[i].lon, pts[i].lat]] } });
+  }
+  src.setData({ type: "FeatureCollection", features });
+  if (fit && pts.length > 1) fitPoints(pts.map((q) => [q.lon, q.lat]), 13);
 }
 
 /** Beim Planen die ganze Route (samt verglichenen) ins Bild holen, frei von den Bedienfeldern. */
@@ -1174,6 +1326,7 @@ function pointMenu(ll, at) {
     { title: "Punkt setzen" },
     { label: "Als Start", action: () => setWaypoint("start", wp) },
     { label: "Als Ziel", action: () => setWaypoint("dest", wp) },
+    ...(plan.dest ? [{ label: "Als Zwischenhalt", action: () => addVia({ lat: wp.lat, lon: wp.lon }) }] : []),
   ]);
 }
 
@@ -1235,14 +1388,15 @@ $("profileBtn").addEventListener("click", () => openMenu($("profileBtn"), [
 // =====================================================================
 // Adresssuche (Photon, freie Ortssuche auf OSM-Basis)
 // =====================================================================
-let searchRole = "dest", searchTimer = null, searchToken = 0;
+let searchRole = "dest", searchTimer = null, searchToken = 0, searchViaAt = null;
 
-function openSearch(role) {
+function openSearch(role, viaAt) {
   searchRole = role;
+  searchViaAt = viaAt ?? null;
   $("search").hidden = false;
   const input = $("searchInput");
   input.value = "";
-  input.placeholder = role === "start" ? "Start suchen" : "Ziel suchen";
+  input.placeholder = role === "start" ? "Start suchen" : role === "via" ? "Zwischenhalt suchen" : "Ziel suchen";
   renderResults([]);
   setTimeout(() => input.focus(), 50);
 }
@@ -1260,7 +1414,12 @@ $("searchInput").addEventListener("input", () => {
 
 async function search(q) {
   const token = ++searchToken;
-  const near = lastFix || start0;
+  // Beim Zwischenhalt in der Nähe des betreffenden Abschnitts suchen.
+  const pts = planPoints(), k = searchViaAt;
+  const near = searchRole === "via" && pts.length > 1
+    ? (k !== null ? { lat: (pts[k].lat + pts[k + 1].lat) / 2, lon: (pts[k].lon + pts[k + 1].lon) / 2 }
+                  : { lat: map.getCenter().lat, lon: map.getCenter().lng })
+    : lastFix || start0;
   try {
     const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=de&limit=8&lat=${near.lat}&lon=${near.lon}`);
     const json = await res.json();
@@ -1287,7 +1446,12 @@ function renderResults(results, message) {
     li.appendChild(b); ul.appendChild(li);
   };
   if (searchRole === "start") add("📍 Meine Position", "", () => { closeSearch(); setWaypoint("start", null); });
-  results.forEach((r) => add(r.name, r.sub, () => { closeSearch(); setWaypoint(searchRole, { name: r.name, lat: r.lat, lon: r.lon }); }));
+  results.forEach((r) => add(r.name, r.sub, () => {
+    closeSearch();
+    const wp = { name: r.name, lat: r.lat, lon: r.lon };
+    if (searchRole === "via") { addVia(wp, searchViaAt); if (plan.rough) showRough(true); }
+    else setWaypoint(searchRole, wp);
+  }));
   const hint = document.createElement("li");
   hint.className = "hint";
   hint.textContent = message || (results.length ? "Suche: Photon / © OpenStreetMap contributors"
@@ -1297,8 +1461,8 @@ function renderResults(results, message) {
 
 $("swap").addEventListener("click", () => {
   const s = plan.dest, d = plan.start || myPosition();
-  plan.start = s; plan.dest = d;
-  savePlan(); showMarkers(); calculate();
+  plan.start = s; plan.dest = d; plan.vias.reverse(); plan.route = null;
+  savePlan(); showMarkers(); showRough(); calculate();
 });
 $("clearPlan").addEventListener("click", clearPlan);
 
@@ -1349,6 +1513,44 @@ function shortError(msg) {
 const surfaceColor = (s) => SURFACES[s.surface].color;
 const trafficColor = (s) => TRAFFIC[trafficLevel(s.traffic)].color;
 
+/** Übersicht der Grobplanung: Abschnitte mit Luftlinie, Zwischenhalte löschbar, lange Abschnitte mit Nachfrage. */
+function renderRough(sum) {
+  const pts = planPoints();
+  if (pts.length < 2) { sum.innerHTML = '<div class="warn">Eigene Position noch unbekannt. Start bitte selbst wählen.</div>'; return; }
+  let total = 0, longCount = 0, rows = "";
+  for (let i = 1; i < pts.length; i++) {
+    const d = distance(pts[i - 1], pts[i]), long = d > ROUGH_KM * 1000;
+    total += d; if (long) longCount++;
+    rows += `<div class="rleg${long ? " long" : ""}">
+        <span class="rkm">${fmtKm(d)}</span>
+        ${long ? `<span class="rask">Zwischenhalt?</span><button class="btn small" data-via-search="${i - 1}">🔍 Ort suchen</button>` : '<span class="rask"></span>'}
+      </div>`;
+    if (i < pts.length - 1) {
+      rows += `<div class="rpt"><span class="viaMark">${i}</span><span class="name">${esc(pts[i].name)}</span>
+        <button class="link danger" data-via-del="${i - 1}" aria-label="Zwischenhalt löschen">✕</button></div>`;
+    }
+  }
+  const road = total * DETOUR;
+  sum.innerHTML = `
+    <div style="font-weight:700">🗺 Grobplanung</div>
+    <div class="stats">
+      <div class="stat"><b>${fmtKm(total)}</b><small>Luftlinie</small></div>
+      <div class="stat"><b>≈ ${fmtKm(road)}</b><small>Weg (geschätzt)</small></div>
+      ${plan.stageKm ? `<div class="stat"><b>≈ ${Math.max(1, Math.round(road / 1000 / plan.stageKm))}</b><small>${plan.stageKm < 100 ? "Halbtage" : "Tage"}</small></div>` : ""}
+    </div>
+    <div class="rough">
+      <div class="rpt"><span class="viaMark start">S</span><span class="name">${esc(pts[0].name)}</span></div>
+      ${rows}
+      <div class="rpt"><span class="viaMark dest">Z</span><span class="name">${esc(pts[pts.length - 1].name)}</span></div>
+    </div>
+    <div style="font-size:12px;opacity:.75">Auf die Karte tippen setzt einen Zwischenhalt (er wird passend eingereiht).
+      Zwischenhalte lassen sich verschieben und mit ✕ löschen.${longCount ? ` Orange: über ${ROUGH_KM} km Luftlinie.` : ""}</div>
+    <button id="calcRough">🚲 Route berechnen${plan.vias.length ? ` über ${plan.vias.length} Zwischenhalt${plan.vias.length > 1 ? "e" : ""}` : ""}</button>`;
+  sum.querySelectorAll("[data-via-del]").forEach((b) => b.addEventListener("click", () => removeVia(+b.dataset.viaDel)));
+  sum.querySelectorAll("[data-via-search]").forEach((b) => b.addEventListener("click", () => openSearch("via", +b.dataset.viaSearch)));
+  $("calcRough").addEventListener("click", leaveRough);
+}
+
 function renderPlan() {
   // Eingabefelder
   $("startField").querySelector("span").textContent = plan.start ? plan.start.name : "Meine Position";
@@ -1363,13 +1565,17 @@ function renderPlan() {
 
   // Übersicht unten
   const sum = $("summary");
-  sum.hidden = mode !== "plan" || !(plan.route || calculating || planError);
+  sum.hidden = mode !== "plan" || !(plan.route || calculating || planError || (plan.rough && plan.dest));
   if (sum.hidden) return;
+  if (plan.rough && !calculating) { renderRough(sum); return; }
   let html = "";
-  if (calculating) html += progress
-    ? (progress.n ? `<div>⏳ Lange Strecke: Teilstück ${progress.i} von ${progress.n} wird berechnet …</div>`
-                  : "<div>⏳ Lange Strecke: Weg über Land wird gesucht …</div>")
-    : "<div>⏳ Route wird berechnet …</div>";
+  if (calculating) {
+    const sec = progress && progress.m > 1 ? `Abschnitt ${progress.k} von ${progress.m}` : "";
+    html += progress && progress.n ? `<div>⏳ ${sec ? sec + ", " : "Lange Strecke: "}Teilstück ${progress.i} von ${progress.n} wird berechnet …</div>`
+      : progress && progress.m > 1 ? `<div>⏳ ${sec} wird berechnet …</div>`
+      : progress ? "<div>⏳ Lange Strecke: Weg über Land wird gesucht …</div>"
+      : "<div>⏳ Route wird berechnet …</div>";
+  }
   else if (planError) html += `<div class="warn">⚠︎ ${esc(planError)}</div>` + (plan.dest ? '<div><button class="btn" id="retry">Erneut versuchen</button></div>' : "");
   const r = plan.route;
   if (r && !calculating) {
@@ -1411,11 +1617,16 @@ function renderPlan() {
         stages.map((st) => `<button data-stage="${st.n}"><span class="num">${st.n}</span>
           <span class="name">${fmtKm(st.km * 1000)}</span><span>↑ ${Math.round(st.ascent)} m</span><span>${fmtDur(st.duration)}</span></button>`).join("") + "</div>";
     }
-    if (r.legs > 1) html += `<div style="font-size:12px;opacity:.6">In ${r.legs} Teilstücken berechnet (Strecke zu lang für eine Anfrage).</div>`;
+    if (r.legs > (r.sections || 1)) html += `<div style="font-size:12px;opacity:.6">In ${r.legs} Teilstücken berechnet (Strecke zu lang für eine Anfrage).</div>`;
     if (orsWarning) html += `<div class="warn" style="font-size:12px">Leitweg: ${esc(orsWarning)}</div>`;
+    if (plan.vias.length || distance(planPoints()[0] || plan.dest, plan.dest) > ROUGH_KM * 1000) {
+      html += `<button class="link" id="toRough" style="align-self:flex-start">✎ Grobplanung bearbeiten${plan.vias.length ? ` (${plan.vias.length} Zwischenhalt${plan.vias.length > 1 ? "e" : ""})` : ""}</button>`;
+    }
     html += '<button id="rideGo">🚲 Losfahren</button>';
   }
   sum.innerHTML = html;
+  const toRough = $("toRough");
+  if (toRough) toRough.addEventListener("click", enterRough);
   const go = $("rideGo");
   if (go) go.addEventListener("click", () => setMode("ride"));
   const retry = $("retry");
@@ -1480,13 +1691,15 @@ function setMode(m) {
     setFollowing(false);
     $("recenter").hidden = true;
     map.easeTo({ bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 400 });
-    if (plan.route) fitRoute();
+    if (plan.route && !plan.rough) fitRoute();
   }
   renderOrientation();
   renderPlan();
   renderRideInfo();
   showAlternatives();
   showStages();
+  showMarkers();
+  showRough(m === "plan" && plan.rough);
 }
 $$("#modeSwitch button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
 $("recenter").addEventListener("click", () => setFollowing(true));

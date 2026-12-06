@@ -65,7 +65,9 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
 - **Grenze:** Webseiten bekommen im Hintergrund keinen Standort. Aufgezeichnet wird nur, solange die
   Seite sichtbar ist; der Bildschirm bleibt dafür über die Screen Wake Lock API an.
 - Track, Route und Einstellungen liegen im `localStorage` des Browsers.
-- **Grobplanung langer Strecken:** https://ahojsenn.github.io/iphone_tacho/grob.html – Start, Ziel und
+- **Grobplanung:** Ab etwa 75 km Luftlinie zeigt Tacho erst Luftlinien und fragt bei langen Abschnitten nach
+  Zwischenhalten (Tipp auf die Karte oder Suche; jederzeit löschbar), dann wird Abschnitt für Abschnitt gerechnet.
+- **Grobplanungsseite:** https://ahojsenn.github.io/iphone_tacho/grob.html – Start, Ziel und
   Zwischenpunkte von Hand setzen, nur Luftlinien; mit geschätzter Wegstrecke, Tagen und GPX-Export.
 - **Lange Strecken:** Was der öffentliche BRouter-Server nicht in 7 s schafft, rechnet Tacho in Teilstücken
   von etwa 80 km und setzt sie zusammen. Mit einem eigenen, kostenlosen Schlüssel von openrouteservice

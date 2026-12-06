@@ -1,27 +1,42 @@
 import Foundation
 import CoreLocation
 
-/// Start, Ziel und berechnete Route. Bleibt über App-Starts erhalten.
+/// Fortschritt einer Berechnung: Abschnitt `k` von `m` (zwischen Zwischenhalten),
+/// darin Teilstück `i` von `n` (lange Abschnitte); `n == 0`: Leitweg über Land wird gesucht,
+/// `n < 0`: Abschnitt beginnt.
+struct CalcProgress {
+    var i = 0, n = 0, k = 1, m = 1
+}
+
+/// Start, Zwischenhalte, Ziel und berechnete Route. Bleibt über App-Starts erhalten.
 @MainActor
 final class RoutePlanner: ObservableObject {
+    /// Ab so viel Luftlinie zwischen Start und Ziel erst grob planen (Zwischenhalte setzen).
+    static let roughKm = 75.0
+    /// Wegstrecke ist meist etwa ein Viertel länger als die Luftlinie.
+    static let detour = 1.25
+
     /// Startpunkt; `nil` heißt: aktuelle Position.
     @Published var start: Waypoint? { didSet { save() } }
     @Published var destination: Waypoint? { didSet { save() } }
+    /// Selbst gesetzte Zwischenhalte in Fahrtreihenfolge.
+    @Published private(set) var vias: [Waypoint] = [] { didSet { save() } }
+    /// Grobplanung: nur Luftlinien und Zwischenhalte, noch keine Route.
+    @Published private(set) var rough = false { didSet { save() } }
     @Published var profile: RouteProfile = .trekking { didSet { save() } }
     /// Etappenlänge in km (0 = keine Etappen).
     @Published var stageKm = 0 { didSet { save() } }
-    /// Während einer Berechnung in Teilstücken: (aktuelles, Anzahl).
-    @Published private(set) var progress: (Int, Int)?
+    @Published private(set) var progress: CalcProgress?
     /// Hinweis, falls der Leitweg über openrouteservice nicht geklappt hat.
     @Published private(set) var guideWarning: String?
 
     @Published private(set) var route: Route?
     @Published private(set) var isCalculating = false
-    /// Während einer Berechnung: Start und Ziel, damit die Karte schon dorthin springen kann.
-    @Published private(set) var pending: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?
+    /// Während einer Berechnung: alle Punkte, damit die Karte schon dorthin springen kann.
+    @Published private(set) var pending: [CLLocationCoordinate2D]?
     @Published var errorText: String?
 
-    /// Bereits berechnete Routen je Profil für dieselben Start- und Zielpunkte.
+    /// Bereits berechnete Routen je Profil für dieselben Punkte.
     @Published private(set) var comparisons: [RouteProfile: Route] = [:]
     @Published private(set) var isComparing = false
     /// Profile, die beim Vergleich nicht berechnet werden konnten, mit Fehlermeldung.
@@ -35,6 +50,8 @@ final class RoutePlanner: ObservableObject {
         var profile: RouteProfile
         var route: Route?
         var stageKm: Int?
+        var vias: [Waypoint]?
+        var rough: Bool?
     }
 
     private let storeURL = URL.applicationSupportDirectory.appending(path: "route.json")
@@ -50,11 +67,95 @@ final class RoutePlanner: ObservableObject {
             profile = s.profile
             route = s.route
             stageKm = s.stageKm ?? 0
+            vias = s.vias ?? []
+            rough = s.rough ?? false
         }
         loading = false
     }
 
+    // MARK: Punkte und Grobplanung
+
+    /// Start (oder eigene Position), Zwischenhalte und Ziel; leer, solange etwas fehlt.
+    func points(currentLocation: CLLocationCoordinate2D?) -> [Waypoint] {
+        guard let destination,
+              let from = start ?? currentLocation.map({ Waypoint(name: "Meine Position", coordinate: $0) }) else { return [] }
+        return [from] + vias + [destination]
+    }
+
+    /// Nach neuem Start oder Ziel: lange Strecke ohne Zwischenhalte → erst grob planen.
+    func checkRough(currentLocation: CLLocationCoordinate2D?) {
+        guard vias.isEmpty, let destination, let from = start?.coordinate ?? currentLocation else { return }
+        if Self.distance(from, destination.coordinate) > Self.roughKm * 1000 {
+            route = nil
+            rough = true
+        }
+    }
+
+    /// Zwischenhalt einfügen; ohne `at` dort, wo er den kleinsten Umweg erzeugt.
+    func addVia(_ wp: Waypoint, at: Int? = nil, currentLocation: CLLocationCoordinate2D?) {
+        let pts = points(currentLocation: currentLocation).map(\.coordinate)
+        var index = vias.count
+        if let at {
+            index = min(max(0, at), vias.count)
+        } else if pts.count > 1 {
+            var best = Double.infinity
+            for k in 1..<pts.count {
+                let cost = Self.distance(pts[k - 1], wp.coordinate) + Self.distance(wp.coordinate, pts[k])
+                    - Self.distance(pts[k - 1], pts[k])
+                if cost < best { best = cost; index = k - 1 }
+            }
+        }
+        vias.insert(wp, at: index)
+        viasChanged(currentLocation: currentLocation)
+    }
+
+    func removeVia(at i: Int, currentLocation: CLLocationCoordinate2D?) {
+        guard vias.indices.contains(i) else { return }
+        vias.remove(at: i)
+        viasChanged(currentLocation: currentLocation)
+    }
+
+    func moveVia(at i: Int, to wp: Waypoint, currentLocation: CLLocationCoordinate2D?) {
+        guard vias.indices.contains(i) else { return }
+        vias[i] = wp
+        viasChanged(currentLocation: currentLocation)
+    }
+
+    /// Nur den Namen ändern (z. B. nach der Ortssuche), ohne neu zu rechnen.
+    func renameVia(at i: Int, to name: String) {
+        guard vias.indices.contains(i) else { return }
+        vias[i].name = name
+    }
+
+    private func viasChanged(currentLocation: CLLocationCoordinate2D?) {
+        route = nil
+        save()
+        if !rough { calculate(currentLocation: currentLocation) }
+    }
+
+    func enterRough() {
+        task?.cancel()
+        isCalculating = false
+        pending = nil
+        progress = nil
+        errorText = nil
+        rough = true
+    }
+
+    func leaveRough(currentLocation: CLLocationCoordinate2D?) {
+        rough = false
+        calculate(currentLocation: currentLocation)
+    }
+
+    static func distance(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+        CLLocation(latitude: a.latitude, longitude: a.longitude)
+            .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
+    }
+
+    // MARK: Berechnen
+
     /// Berechnet die Route neu, sobald Start (oder eigene Position) und Ziel bekannt sind.
+    /// In der Grobplanung wird nichts berechnet.
     func calculate(currentLocation: CLLocationCoordinate2D?) {
         guard let destination else { return }
         guard let from = start?.coordinate ?? currentLocation else {
@@ -63,7 +164,13 @@ final class RoutePlanner: ObservableObject {
         }
         task?.cancel()
         errorText = nil
-        prepareComparisons(from: from, to: destination.coordinate)
+        guard !rough else {
+            isCalculating = false
+            pending = nil
+            return
+        }
+        let pts = [from] + vias.map(\.coordinate) + [destination.coordinate]
+        prepareComparisons(pts)
         // Schon für dieses Profil berechnet: ohne neue Anfrage übernehmen.
         if let cached = comparisons[profile] {
             isCalculating = false
@@ -74,16 +181,15 @@ final class RoutePlanner: ObservableObject {
         }
         isCalculating = true
         guideWarning = nil
-        pending = (from, destination.coordinate)
+        pending = pts
         let profile = profile
         task = Task {
             defer { if !Task.isCancelled { isCalculating = false; pending = nil; progress = nil } }
             do {
-                let r = try await BRouter.route(from: from, to: destination.coordinate, profile: profile,
-                                                guide: comparisons.values.first) { [weak self] i, n in
+                let r = try await Self.routeThrough(pts, profile: profile, guide: comparisons.values.first) { [weak self] p in
                     Task { @MainActor in
                         guard let self, !Task.isCancelled, self.isCalculating else { return }
-                        self.progress = (i, n)
+                        self.progress = p
                     }
                 } onGuideError: { [weak self] msg in
                     Task { @MainActor in self?.guideWarning = msg }
@@ -99,9 +205,33 @@ final class RoutePlanner: ObservableObject {
         }
     }
 
+    /// Route über alle Punkte: jeden Abschnitt einzeln (lange in Teilstücken), dann zusammengesetzt.
+    /// An selbst gesetzten Zwischenhalten wird nichts herausgeschnitten.
+    private static func routeThrough(_ pts: [CLLocationCoordinate2D], profile: RouteProfile, guide: Route?,
+                                     progress: ((CalcProgress) -> Void)? = nil,
+                                     onGuideError: ((String) -> Void)? = nil) async throws -> Route {
+        let m = pts.count - 1
+        if m == 1 {
+            return try await BRouter.route(from: pts[0], to: pts[1], profile: profile, guide: guide,
+                                           progress: { i, n in progress?(CalcProgress(i: i, n: n)) },
+                                           onGuideError: onGuideError)
+        }
+        var parts: [Route] = []
+        for k in 1...m {
+            progress?(CalcProgress(i: 0, n: -1, k: k, m: m))
+            parts.append(try await BRouter.route(from: pts[k - 1], to: pts[k], profile: profile,
+                                                 progress: { i, n in progress?(CalcProgress(i: i, n: n, k: k, m: m)) },
+                                                 onGuideError: onGuideError))
+        }
+        var r = BRouter.join(parts, profile: profile, cutSpikes: false)
+        r.legs = parts.reduce(0) { $0 + ($1.legs ?? 1) }
+        r.sections = parts.count
+        return r
+    }
+
     /// Vergleich gilt nur für dieselben Punkte (auf etwa 10 m genau).
-    private func prepareComparisons(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D) {
-        let key = String(format: "%.4f,%.4f>%.4f,%.4f", from.latitude, from.longitude, to.latitude, to.longitude)
+    private func prepareComparisons(_ pts: [CLLocationCoordinate2D]) {
+        let key = pts.map { String(format: "%.4f,%.4f", $0.latitude, $0.longitude) }.joined(separator: ">")
         if key != comparisonKey {
             compareTask?.cancel()
             isComparing = false
@@ -114,8 +244,9 @@ final class RoutePlanner: ObservableObject {
     /// Berechnet die übrigen Profile nacheinander, mit Pausen, damit der öffentliche Server nicht bremst.
     /// Die gewählte Route bleibt dabei unverändert.
     func compareAll(currentLocation: CLLocationCoordinate2D?) {
-        guard let destination, let from = start?.coordinate ?? currentLocation, !isComparing else { return }
-        prepareComparisons(from: from, to: destination.coordinate)
+        guard !rough, let destination, let from = start?.coordinate ?? currentLocation, !isComparing else { return }
+        let pts = [from] + vias.map(\.coordinate) + [destination.coordinate]
+        prepareComparisons(pts)
         isComparing = true
         compareErrors = [:]
         compareTask = Task {
@@ -126,8 +257,7 @@ final class RoutePlanner: ObservableObject {
                 guard !Task.isCancelled else { return }
                 if comparisons[p] != nil { continue }
                 do {
-                    comparisons[p] = try await BRouter.route(from: from, to: destination.coordinate, profile: p,
-                                                             guide: route ?? comparisons.values.first)
+                    comparisons[p] = try await Self.routeThrough(pts, profile: p, guide: route ?? comparisons.values.first)
                 } catch {
                     guard !Task.isCancelled else { return }
                     compareErrors[p] = error.localizedDescription
@@ -138,10 +268,13 @@ final class RoutePlanner: ObservableObject {
         }
     }
 
-    /// Start und Ziel tauschen. Ist der Start die eigene Position, wird sie als fester Punkt übernommen.
+    /// Start und Ziel tauschen (Zwischenhalte umgekehrt). Ist der Start die eigene Position,
+    /// wird sie als fester Punkt übernommen.
     func swap(currentLocation: CLLocationCoordinate2D?) {
         let newStart = destination
         let newDest = start ?? currentLocation.map { Waypoint(name: "Meine Position", coordinate: $0) }
+        vias.reverse()
+        route = nil
         start = newStart
         destination = newDest
     }
@@ -155,6 +288,8 @@ final class RoutePlanner: ObservableObject {
         comparisonKey = nil
         isCalculating = false
         pending = nil
+        vias = []
+        rough = false
         destination = nil
         start = nil
         route = nil
@@ -164,7 +299,8 @@ final class RoutePlanner: ObservableObject {
 
     private func save() {
         guard !loading else { return }
-        let s = Stored(start: start, destination: destination, profile: profile, route: route, stageKm: stageKm)
+        let s = Stored(start: start, destination: destination, profile: profile, route: route, stageKm: stageKm,
+                       vias: vias, rough: rough)
         try? FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(s).write(to: storeURL, options: .atomic)
     }

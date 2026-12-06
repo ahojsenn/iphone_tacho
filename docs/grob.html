@@ -101,6 +101,7 @@
     <button class="btn" id="fit">Alles zeigen</button>
     <button class="btn" id="gpx">GPX</button>
     <button class="btn" id="clear">Löschen</button>
+    <button class="btn" id="toTacho" style="background:var(--orange);color:#0b1522">In Tacho übernehmen</button>
     <a class="btn" href="./" style="text-decoration:none">← Tacho</a>
   </div>
 </div>
@@ -250,6 +251,7 @@ function render() {
     : "Auf die Karte tippen setzt einen Zwischenpunkt (er wird passend eingereiht). Punkte lassen sich verschieben; Tipp auf einen Punkt zum Löschen.";
   $("undo").disabled = !history.length;
   $("clear").disabled = $("gpx").disabled = $("fit").disabled = !n;
+  $("toTacho").disabled = n < 2;
 }
 
 function drawLegs() {
@@ -371,6 +373,16 @@ $("styleBtn").addEventListener("click", (e) => {
   pop.style.left = Math.max(10, r.right - pop.offsetWidth) + "px";
   pop.style.top = r.bottom + 6 + "px";
   pop.querySelectorAll("[data-style]").forEach((b) => b.onclick = () => { closePop(); setStyle(b.dataset.style); });
+});
+
+// In die Tacho-Planung übernehmen: erster Punkt = Start, letzter = Ziel, dazwischen Zwischenhalte.
+$("toTacho").addEventListener("click", () => {
+  const pts = state.points.map((q, i) => ({ name: label(q, i), lat: q.lat, lon: q.lon }));
+  const old = store.get("tacho.plan.v1", {});
+  store.set("tacho.plan.v1", { profile: old.profile || "trekking", stageKm: old.stageKm || 0,
+    start: pts[0], dest: pts[pts.length - 1], vias: pts.slice(1, -1), rough: true, route: null });
+  store.set("tacho.mode", "plan");
+  location.href = "./";
 });
 
 // GPX: Route mit den gesetzten Punkten (rtept), für andere Planungsprogramme.

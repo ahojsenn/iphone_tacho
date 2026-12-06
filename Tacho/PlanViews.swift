@@ -42,9 +42,24 @@ final class PlaceSearch: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
     }
 }
 
-enum WaypointRole: String, Identifiable {
+enum WaypointRole: Identifiable, Hashable {
     case start, destination
-    var id: String { rawValue }
+    /// Zwischenhalt; mit Index: in diesen Abschnitt einfügen (0 = nach dem Start).
+    case via(Int?)
+    var id: String {
+        switch self {
+        case .start: "start"
+        case .destination: "destination"
+        case .via(let k): "via\(k ?? -1)"
+        }
+    }
+    var title: String {
+        switch self {
+        case .start: "Start"
+        case .destination: "Ziel"
+        case .via: "Zwischenhalt"
+        }
+    }
 }
 
 /// Suchfenster für Start oder Ziel.
@@ -101,8 +116,8 @@ struct PlaceSearchSheet: View {
             }
             .overlay { if resolving { ProgressView() } }
             .searchable(text: $search.query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: role == .start ? "Start suchen" : "Ziel suchen")
-            .navigationTitle(role == .start ? "Start" : "Ziel")
+                        prompt: "\(role.title) suchen")
+            .navigationTitle(role.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
@@ -240,13 +255,7 @@ struct RouteSummaryPanel: View {
             if planner.isCalculating {
                 HStack(spacing: 8) {
                     ProgressView().tint(.white)
-                    if let (i, n) = planner.progress, n == 0 {
-                        Text("Lange Strecke: Weg über Land wird gesucht …")
-                    } else if let (i, n) = planner.progress {
-                        Text("Lange Strecke: Teilstück \(i) von \(n) wird berechnet …")
-                    } else {
-                        Text("Route wird berechnet …")
-                    }
+                    Text(Self.progressText(planner.progress))
                 }
             } else if let error = planner.errorText {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -314,12 +323,22 @@ struct RouteSummaryPanel: View {
                         }
                     }
                 }
-                if let legs = route.legs, legs > 1 {
+                if let legs = route.legs, legs > (route.sections ?? 1) {
                     Text("In \(legs) Teilstücken berechnet (Strecke zu lang für eine Anfrage).")
                         .font(.caption2).foregroundStyle(.white.opacity(0.6))
                 }
                 if let w = planner.guideWarning {
                     Text("Leitweg: \(w)").font(.caption2).foregroundStyle(Color(red: 1, green: 0.85, blue: 0.69))
+                }
+                if !planner.vias.isEmpty || route.length > RoutePlanner.roughKm * 1000 {
+                    Button {
+                        planner.enterRough()
+                    } label: {
+                        Label(planner.vias.isEmpty ? "Grobplanung bearbeiten"
+                              : "Grobplanung bearbeiten (\(planner.vias.count) Zwischenhalt\(planner.vias.count > 1 ? "e" : ""))",
+                              systemImage: "pencil")
+                            .font(.subheadline.weight(.semibold))
+                    }
                 }
                 Button(action: onStart) {
                     Label("Losfahren", systemImage: "bicycle")
@@ -336,6 +355,14 @@ struct RouteSummaryPanel: View {
         .padding(12)
         .frame(maxWidth: 520)
         .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    static func progressText(_ p: CalcProgress?) -> String {
+        guard let p else { return "Route wird berechnet …" }
+        let section = p.m > 1 ? "Abschnitt \(p.k) von \(p.m)" : ""
+        if p.n > 0 { return "\(section.isEmpty ? "Lange Strecke: " : section + ", ")Teilstück \(p.i) von \(p.n) wird berechnet …" }
+        if p.n == 0 { return "\(section.isEmpty ? "Lange Strecke" : section): Weg über Land wird gesucht …" }
+        return "\(section) wird berechnet …"
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
@@ -612,5 +639,121 @@ enum Format {
     static func duration(_ seconds: Double) -> String {
         let minutes = Int((seconds / 60).rounded())
         return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) h \(String(format: "%02d", minutes % 60)) min"
+    }
+}
+
+// MARK: - Grobplanung
+
+/// Grobplanung langer Strecken: Abschnitte mit Luftlinie, lange Abschnitte mit Nachfrage
+/// nach einem Zwischenhalt, Zwischenhalte jederzeit löschbar.
+struct RoughPanel: View {
+    @EnvironmentObject private var planner: RoutePlanner
+    let currentLocation: CLLocationCoordinate2D?
+    /// Ort für einen Zwischenhalt im Abschnitt `k` suchen.
+    let onSearchVia: (Int) -> Void
+    let onCalculate: () -> Void
+
+    private let orange = Color(red: 1, green: 0.54, blue: 0.12)
+    private let blue = Color(red: 0.17, green: 0.44, blue: 0.84)
+
+    var body: some View {
+        let pts = planner.points(currentLocation: currentLocation)
+        VStack(alignment: .leading, spacing: 8) {
+            if pts.count < 2 {
+                Text("Eigene Position noch unbekannt. Start bitte selbst wählen.")
+            } else {
+                let legs = (1..<pts.count).map { RoutePlanner.distance(pts[$0 - 1].coordinate, pts[$0].coordinate) }
+                let total = legs.reduce(0, +), road = total * RoutePlanner.detour
+                Label("Grobplanung", systemImage: "map").font(.headline)
+                HStack(spacing: 16) {
+                    stat(Format.km(total), "Luftlinie")
+                    stat("≈ " + Format.km(road), "Weg (geschätzt)")
+                    if planner.stageKm > 0 {
+                        stat("≈ \(max(1, Int((road / 1000 / Double(planner.stageKm)).rounded())))",
+                             planner.stageKm < 100 ? "Halbtage" : "Tage")
+                    }
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        point(pts[0].name, mark: "S", color: .green)
+                        ForEach(1..<pts.count, id: \.self) { k in
+                            leg(legs[k - 1], section: k - 1)
+                            if k < pts.count - 1 {
+                                HStack {
+                                    point(pts[k].name, mark: "\(k)", color: blue)
+                                    Spacer(minLength: 4)
+                                    Button {
+                                        planner.removeVia(at: k - 1, currentLocation: currentLocation)
+                                    } label: {
+                                        Image(systemName: "xmark").foregroundStyle(Color(red: 1, green: 0.56, blue: 0.53))
+                                    }
+                                    .accessibilityLabel("Zwischenhalt löschen")
+                                }
+                            }
+                        }
+                        point(pts[pts.count - 1].name, mark: "Z", color: .red)
+                    }
+                }
+                .frame(maxHeight: 260)
+                .fixedSize(horizontal: false, vertical: true)
+                Text("Auf die Karte tippen setzt einen Zwischenhalt (er wird passend eingereiht). "
+                     + "Zwischenhalte lassen sich verschieben, antippen und löschen.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.75))
+                Button(action: onCalculate) {
+                    Label(planner.vias.isEmpty ? "Route berechnen"
+                          : "Route berechnen über \(planner.vias.count) Zwischenhalt\(planner.vias.count > 1 ? "e" : "")",
+                          systemImage: "bicycle")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(orange, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(Color(red: 0.04, green: 0.08, blue: 0.13))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(12)
+        .frame(maxWidth: 520)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func point(_ name: String, mark: String, color: Color) -> some View {
+        HStack(spacing: 10) {
+            Text(mark)
+                .font(.caption.bold())
+                .frame(width: 22, height: 22)
+                .background(color, in: Circle())
+                .overlay(Circle().stroke(.white, lineWidth: 2))
+            Text(name).lineLimit(1)
+        }
+        .font(.subheadline)
+    }
+
+    private func leg(_ meters: Double, section: Int) -> some View {
+        let long = meters > RoutePlanner.roughKm * 1000
+        return HStack(spacing: 10) {
+            Rectangle().fill(long ? orange : .white.opacity(0.35)).frame(width: 2, height: 22).padding(.leading, 10)
+            Text(Format.km(meters)).monospacedDigit()
+            if long {
+                Text("Zwischenhalt?")
+                Spacer(minLength: 4)
+                Button {
+                    onSearchVia(section)
+                } label: {
+                    Label("Ort suchen", systemImage: "magnifyingglass").font(.caption.weight(.semibold))
+                }
+                .buttonStyle(OverlayButtonStyle())
+            }
+        }
+        .font(.caption.weight(long ? .semibold : .regular))
+        .foregroundStyle(long ? orange : .white.opacity(0.8))
+    }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(value).font(.title3.weight(.bold)).monospacedDigit()
+            Text(label).font(.caption).foregroundStyle(.white.opacity(0.7))
+        }
     }
 }

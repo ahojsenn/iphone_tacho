@@ -200,6 +200,8 @@ struct Route: Codable, Identifiable {
     let duration: Double
     /// In so vielen Teilstücken berechnet (lange Strecken); `nil` = am Stück.
     var legs: Int? = nil
+    /// Anzahl der Abschnitte zwischen selbst gesetzten Zwischenhalten; `nil` = einer.
+    var sections: Int? = nil
 
     var length: Double { points.last?.dist ?? 0 }
     var ascent: Double { points.last?.ascent ?? 0 }
@@ -432,14 +434,14 @@ enum BRouter {
 
     /// Teilstücke zu einer Route zusammensetzen. Stichfahrten an den Zwischenpunkten
     /// (hin und auf demselben Weg zurück, z. B. in ein Sackgassental) werden herausgeschnitten.
-    private static func join(_ legs: [Route], profile: RouteProfile) -> Route {
+    static func join(_ legs: [Route], profile: RouteProfile, cutSpikes: Bool = true) -> Route {
         var points: [Route.Point] = [], segments: [Route.Segment] = []
         var rawLength = 0.0, rawDuration = 0.0
         for (li, leg) in legs.enumerated() {
             rawLength += leg.length
             rawDuration += leg.duration
             var skip = 0
-            if li > 0, let cut = spike(points, leg.points) {
+            if li > 0, cutSpikes, let cut = spike(points, leg.points) {
                 points.removeSubrange((cut.a + 1)...)
                 let end = points[cut.a].dist
                 while let last = segments.last, last.from >= end { segments.removeLast() }

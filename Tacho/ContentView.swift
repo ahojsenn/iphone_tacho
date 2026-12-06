@@ -13,6 +13,8 @@ struct ContentView: View {
     @State private var searchRole: WaypointRole?
     @State private var pendingPoint: PendingPoint?
     @State private var focus: FocusRequest?
+    /// Angetippter Zwischenhalt (Menü zum Löschen).
+    @State private var selectedVia: Int?
 
     /// Karte in Fahrtrichtung drehen (sonst Norden oben). Bleibt über App-Starts erhalten.
     @AppStorage("headsUp") private var headsUp = false
@@ -39,13 +41,24 @@ struct ContentView: View {
             GeometryReader { geo in
                 OSMMapView(center: speedModel.location?.coordinate, heading: mapHeading,
                            track: track.points, style: mapStyle, following: $following,
-                           route: planner.route, start: planner.start, destination: planner.destination,
-                           alternatives: planner.comparisons.values
+                           route: planner.rough ? nil : planner.route, start: planner.start, destination: planner.destination,
+                           alternatives: planner.rough ? [] : planner.comparisons.values
                                .filter { $0.profile != planner.route?.profile }
                                .sorted { $0.profile.rawValue < $1.profile.rawValue },
                            pending: planner.pending,
+                           roughPoints: planner.rough ? planner.points(currentLocation: here).map(\.coordinate) : [],
+                           vias: planner.vias,
+                           onTapMap: mode == .plan && planner.rough && planner.destination != nil ? { c in
+                               planner.addVia(Waypoint(name: "Zwischenhalt", coordinate: c), currentLocation: here)
+                               nameLastChangedVia(at: c)
+                           } : nil,
+                           onMoveVia: { i, c in
+                               planner.moveVia(at: i, to: Waypoint(name: "Zwischenhalt", coordinate: c), currentLocation: here)
+                               nameLastChangedVia(at: c)
+                           },
+                           onSelectVia: { selectedVia = $0 },
                            onSelectProfile: { planner.profile = $0 },
-                           stageEnds: (planner.route?.stages(km: planner.stageKm) ?? []).dropLast().map(\.to.coordinate),
+                           stageEnds: planner.rough ? [] : (planner.route?.stages(km: planner.stageKm) ?? []).dropLast().map(\.to.coordinate),
                            focus: focus,
                            fitRoute: mode == .plan,
                            onLongPress: mode == .plan ? { pendingPoint = PendingPoint(coordinate: $0) } : nil)
@@ -80,6 +93,10 @@ struct ContentView: View {
                     HStack(alignment: .bottom) {
                         if mode == .ride {
                             RideInfoPanel()
+                        } else if planner.rough && planner.destination != nil {
+                            RoughPanel(currentLocation: here, onSearchVia: { searchRole = .via($0) }) {
+                                planner.leaveRough(currentLocation: here)
+                            }
                         } else if planner.route != nil || planner.isCalculating || planner.errorText != nil {
                             RouteSummaryPanel(onStart: startRide, onRetry: recalculate) { st in
                                 let pts = planner.route?.points.filter { $0.dist >= st.from.dist && $0.dist <= st.to.dist } ?? []
@@ -125,22 +142,48 @@ struct ContentView: View {
         .onChange(of: track.isRecording) { speedModel.updateBackgroundMode() }
         .onChange(of: mode) { following = mode == .ride }
         // Neue Route, sobald Start, Ziel oder Profil sich ändern.
-        .onChange(of: planner.start) { recalculate() }
-        .onChange(of: planner.destination) { recalculate() }
+        .onChange(of: planner.start) { planner.checkRough(currentLocation: here); recalculate() }
+        .onChange(of: planner.destination) { planner.checkRough(currentLocation: here); recalculate() }
+        // Grobplanung beginnt: alle Punkte ins Bild.
+        .onChange(of: planner.rough) { if planner.rough { focusOnPoints() } }
         .onChange(of: planner.profile) { recalculate() }
         .sheet(item: $shareItem) { item in
             ActivityView(items: [item.url])
         }
         .sheet(item: $searchRole) { role in
-            PlaceSearchSheet(role: role, near: speedModel.location?.coordinate) { wp in
-                if role == .start { planner.start = wp } else { planner.destination = wp }
+            PlaceSearchSheet(role: role, near: searchNear(role)) { wp in
+                switch role {
+                case .start: planner.start = wp
+                case .destination: planner.destination = wp
+                case .via(let k):
+                    if let wp {
+                        planner.addVia(wp, at: k, currentLocation: here)
+                        focusOnPoints()
+                    }
+                }
             }
         }
         .confirmationDialog("Punkt setzen", isPresented: Binding(get: { pendingPoint != nil }, set: { if !$0 { pendingPoint = nil } }), titleVisibility: .visible,
                             presenting: pendingPoint) { p in
             Button("Als Start") { planner.start = Waypoint(name: p.name, coordinate: p.coordinate); pendingPoint = nil }
             Button("Als Ziel") { planner.destination = Waypoint(name: p.name, coordinate: p.coordinate); pendingPoint = nil }
+            if planner.destination != nil {
+                Button("Als Zwischenhalt") {
+                    planner.addVia(Waypoint(name: "Zwischenhalt", coordinate: p.coordinate), currentLocation: here)
+                    nameLastChangedVia(at: p.coordinate)
+                    pendingPoint = nil
+                }
+            }
             Button("Abbrechen", role: .cancel) { pendingPoint = nil }
+        }
+        .confirmationDialog(selectedVia.flatMap { i in planner.vias.indices.contains(i) ? "Zwischenhalt \(i + 1): \(planner.vias[i].name)" : nil } ?? "Zwischenhalt",
+                            isPresented: Binding(get: { selectedVia != nil }, set: { if !$0 { selectedVia = nil } }),
+                            titleVisibility: .visible, presenting: selectedVia) { i in
+            Button("Zwischenhalt löschen", role: .destructive) {
+                planner.removeVia(at: i, currentLocation: here)
+                selectedVia = nil
+            }
+            Button("Abbrechen", role: .cancel) { selectedVia = nil }
         }
         .confirmationDialog("Aktuellen Track löschen und neu beginnen?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Track löschen", role: .destructive) { track.reset() }
@@ -156,6 +199,38 @@ struct ContentView: View {
 
     private func recalculate() {
         planner.calculate(currentLocation: speedModel.location?.coordinate)
+    }
+
+    private var here: CLLocationCoordinate2D? { speedModel.location?.coordinate }
+
+    /// Start, Zwischenhalte und Ziel ins Bild holen.
+    private func focusOnPoints() {
+        let pts = planner.points(currentLocation: here).map(\.coordinate)
+        guard pts.count > 1 else { return }
+        focus = FocusRequest(id: (focus?.id ?? 0) + 1, coordinates: pts)
+    }
+
+    /// Suchen nahe der eigenen Position bzw. beim Zwischenhalt nahe dem betreffenden Abschnitt.
+    private func searchNear(_ role: WaypointRole) -> CLLocationCoordinate2D? {
+        if case .via(let k) = role {
+            let pts = planner.points(currentLocation: here).map(\.coordinate)
+            if let k, pts.indices.contains(k + 1) {
+                return .init(latitude: (pts[k].latitude + pts[k + 1].latitude) / 2,
+                             longitude: (pts[k].longitude + pts[k + 1].longitude) / 2)
+            }
+        }
+        return here
+    }
+
+    /// Ortsnamen für einen per Tipp gesetzten oder verschobenen Zwischenhalt nachtragen.
+    private func nameLastChangedVia(at c: CLLocationCoordinate2D) {
+        Task {
+            let loc = CLLocation(latitude: c.latitude, longitude: c.longitude)
+            guard let mark = try? await CLGeocoder().reverseGeocodeLocation(loc).first,
+                  let name = mark.locality ?? mark.subAdministrativeArea ?? mark.name,
+                  let i = planner.vias.firstIndex(where: { $0.lat == c.latitude && $0.lon == c.longitude }) else { return }
+            planner.renameVia(at: i, to: name)
+        }
     }
 
     private func startRide() {
