@@ -430,24 +430,67 @@ enum BRouter {
         throw Failure(message: "Keine Route gefunden.")
     }
 
-    /// Teilstücke zu einer Route zusammensetzen.
+    /// Teilstücke zu einer Route zusammensetzen. Stichfahrten an den Zwischenpunkten
+    /// (hin und auf demselben Weg zurück, z. B. in ein Sackgassental) werden herausgeschnitten.
     private static func join(_ legs: [Route], profile: RouteProfile) -> Route {
         var points: [Route.Point] = [], segments: [Route.Segment] = []
-        var dist = 0.0, ascent = 0.0, duration = 0.0
+        var rawLength = 0.0, rawDuration = 0.0
         for (li, leg) in legs.enumerated() {
-            for (i, p) in leg.points.enumerated() where !(li > 0 && i == 0) {
-                points.append(.init(lat: p.lat, lon: p.lon, ele: p.ele, dist: p.dist + dist, ascent: p.ascent + ascent))
+            rawLength += leg.length
+            rawDuration += leg.duration
+            var skip = 0
+            if li > 0, let cut = spike(points, leg.points) {
+                points.removeSubrange((cut.a + 1)...)
+                let end = points[cut.a].dist
+                while let last = segments.last, last.from >= end { segments.removeLast() }
+                if let last = segments.last {
+                    segments[segments.count - 1] = .init(from: last.from, to: min(last.to, end), surface: last.surface, traffic: last.traffic)
+                    if min(last.to, end) - last.from < 20 { segments.removeLast() }
+                }
+                skip = cut.b
             }
-            for g in leg.segments {
+            guard !leg.points.isEmpty else { continue }
+            let base = leg.points[skip]
+            let dist0 = points.last?.dist ?? 0, asc0 = points.last?.ascent ?? 0
+            for (i, q) in leg.points.enumerated() where i > skip || (li == 0 && i == skip) {
+                points.append(.init(lat: q.lat, lon: q.lon, ele: q.ele,
+                                    dist: dist0 + q.dist - base.dist, ascent: asc0 + q.ascent - base.ascent))
+            }
+            for g in leg.segments where g.to > base.dist {
+                let from = dist0 + max(0, g.from - base.dist), to = dist0 + g.to - base.dist
                 if let last = segments.last, last.surface == g.surface, last.traffic == g.traffic {
-                    segments[segments.count - 1] = .init(from: last.from, to: g.to + dist, surface: g.surface, traffic: g.traffic)
+                    segments[segments.count - 1] = .init(from: last.from, to: to, surface: g.surface, traffic: g.traffic)
                 } else {
-                    segments.append(.init(from: g.from + dist, to: g.to + dist, surface: g.surface, traffic: g.traffic))
+                    segments.append(.init(from: from, to: to, surface: g.surface, traffic: g.traffic))
                 }
             }
-            dist += leg.length; ascent += leg.ascent; duration += leg.duration
         }
+        let length = points.last?.dist ?? 0
+        // Fahrzeit anteilig kürzen, wenn Stichfahrten herausgeschnitten wurden.
+        let duration = rawLength > 0 ? rawDuration * length / rawLength : rawDuration
         return Route(profile: profile, points: points, segments: segments, duration: duration, legs: legs.count)
+    }
+
+    /// Stichfahrt am Übergang: Punkt `a` am Ende des Bisherigen und `b` am Anfang des neuen Teilstücks
+    /// an derselben Stelle (≈ 50 m); gewählt wird das Paar, das am meisten Hin-und-zurück entfernt.
+    private static func spike(_ prev: [Route.Point], _ next: [Route.Point]) -> (a: Int, b: Int)? {
+        guard prev.count > 1, next.count > 1, let endDist = prev.last?.dist else { return nil }
+        let window = 150_000.0
+        struct Cell: Hashable { let x: Int, y: Int }
+        func cell(_ q: Route.Point) -> Cell { Cell(x: Int((q.lat * 2000).rounded()), y: Int((q.lon * 1300).rounded())) }
+        var seen: [Cell: Int] = [:]
+        var i = prev.count - 1
+        while i >= 0 && endDist - prev[i].dist <= window { seen[cell(prev[i])] = i; i -= 1 }   // früheste gewinnt
+        var best: (a: Int, b: Int, removed: Double)?
+        for j in 1..<next.count where next[j].dist <= window {
+            guard let a = seen[cell(next[j])] else { continue }
+            let d = CLLocation(latitude: prev[a].lat, longitude: prev[a].lon)
+                .distance(from: CLLocation(latitude: next[j].lat, longitude: next[j].lon))
+            guard d <= 60 else { continue }
+            let removed = (endDist - prev[a].dist) + next[j].dist
+            if removed > 1000 && removed > (best?.removed ?? 0) { best = (a, j, removed) }
+        }
+        return best.map { ($0.a, $0.b) }
     }
 
     /// Wie `legOnce`; ist der Server ausgelastet, nach 4, 8, 16 s erneut versuchen.

@@ -810,20 +810,61 @@ async function fetchSpan(a, b, fixedEnd, profile, depth) {
 /** Teilstücke zu einer Route zusammensetzen (Strecke, Höhenmeter, Abschnitte, Zeit). */
 function joinLegs(legs, profile) {
   const points = [], segments = [];
-  let dist = 0, ascent = 0, duration = 0;
+  let rawLength = 0, rawDuration = 0;
   legs.forEach((leg, li) => {
+    rawLength += routeLength(leg); rawDuration += leg.duration;
+    let skip = 0;   // so viele Punkte am Anfang des Teilstücks fallen weg
+    if (li) {
+      // Stichfahrt am Zwischenpunkt? Dann das Stück hin und zurück herausschneiden.
+      const cut = findSpike(points, leg.points);
+      if (cut) {
+        points.length = cut.a + 1;
+        const end = points[cut.a].dist;
+        while (segments.length && segments[segments.length - 1].from >= end) segments.pop();
+        if (segments.length) segments[segments.length - 1].to = Math.min(segments[segments.length - 1].to, end);
+        if (segments.length && segments[segments.length - 1].to - segments[segments.length - 1].from < 20) segments.pop();
+        skip = cut.b;
+      }
+    }
+    const base = skip ? leg.points[skip] : leg.points[0];
+    const last = points[points.length - 1];
+    const dist0 = last ? last.dist : 0, asc0 = last ? last.ascent : 0;
     leg.points.forEach((q, i) => {
-      if (li && i === 0) return;   // Anfang = Ende des vorigen Teilstücks
-      points.push({ ...q, dist: q.dist + dist, ascent: q.ascent + ascent });
+      if (i < skip || (li && i === skip)) return;   // erster Punkt = letzter des Bisherigen
+      points.push({ ...q, dist: dist0 + q.dist - base.dist, ascent: asc0 + q.ascent - base.ascent });
     });
     for (const g of leg.segments) {
-      const prev = segments[segments.length - 1], from = g.from + dist, to = g.to + dist;
+      if (g.to <= base.dist) continue;
+      const from = dist0 + Math.max(0, g.from - base.dist), to = dist0 + g.to - base.dist;
+      const prev = segments[segments.length - 1];
       if (prev && prev.surface === g.surface && prev.traffic === g.traffic) prev.to = to;
       else segments.push({ ...g, from, to });
     }
-    dist += routeLength(leg); ascent += routeAscent(leg); duration += leg.duration;
   });
+  const length = points.length ? points[points.length - 1].dist : 0;
+  // Fahrzeit anteilig kürzen, wenn Stichfahrten herausgeschnitten wurden.
+  const duration = rawLength ? rawDuration * length / rawLength : rawDuration;
   return { id: Date.now() + Math.random(), profile, points, segments, duration, legs: legs.length };
+}
+
+/**
+ * Sucht eine Stichfahrt am Übergang zweier Teilstücke: einen Punkt am Ende des Bisherigen (a)
+ * und einen am Anfang des neuen Teilstücks (b), die an derselben Stelle liegen (≈ 50 m).
+ * Gewählt wird das Paar, das am meisten Hin-und-zurück entfernt. Ohne Fund: null.
+ */
+function findSpike(prev, next) {
+  if (prev.length < 2 || next.length < 2) return null;
+  const WINDOW = 150000, cell = (q) => Math.round(q.lat * 2000) + "," + Math.round(q.lon * 1300);
+  const endDist = prev[prev.length - 1].dist, seen = new Map();
+  for (let i = prev.length - 1; i >= 0 && endDist - prev[i].dist <= WINDOW; i--) seen.set(cell(prev[i]), i);   // früheste gewinnt
+  let best = null;
+  for (let j = 1; j < next.length && next[j].dist <= WINDOW; j++) {
+    const i = seen.get(cell(next[j]));
+    if (i === undefined || distance(prev[i], next[j]) > 60) continue;
+    const removed = (endDist - prev[i].dist) + next[j].dist;
+    if (removed > 1000 && (!best || removed > best.removed)) best = { a: i, b: j, removed };
+  }
+  return best;
 }
 
 /** Wie fetchLegOnce; ist der Server ausgelastet, nach 4, 8, 16 s erneut versuchen. */
