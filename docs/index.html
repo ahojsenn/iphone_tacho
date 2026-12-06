@@ -29,7 +29,8 @@
   [hidden] { display:none !important; }
 
   /* Karte über den ganzen Bildschirm */
-  #map { position:fixed; inset:0; background:#f2efe9; -webkit-touch-callout:none; }
+  /* Volle Höhe auch in der Home-Bildschirm-App unter iOS (dort reicht inset:0 nicht immer bis unten) */
+  #map { position:fixed; left:0; right:0; top:0; height:100vh; height:100lvh; background:#f2efe9; -webkit-touch-callout:none; }
   .maplibregl-canvas { outline:none; }
 
   /* Eigene Position: Punkt mit Pfeil in Fahrtrichtung */
@@ -109,7 +110,9 @@
       max-height:calc(100dvh - 140px - var(--sat) - var(--sab)); }
     #planPanel { width:min(380px, 46vw); }
   }
-  .stats { display:flex; gap:18px; }
+  .stats { display:flex; gap:6px 16px; align-items:flex-start; flex-wrap:wrap; }
+  .stat b { white-space:nowrap; }
+  .stats .link { margin-left:auto; white-space:nowrap; opacity:.85; }
   .stat b { display:block; font-size:19px; font-variant-numeric:tabular-nums; }
   .stat small { opacity:.7; font-size:12px; }
   .traffic { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:600; }
@@ -123,6 +126,7 @@
   .profile .lbl { position:absolute; font-size:10px; opacity:.75; }
   #rideGo { border:0; border-radius:12px; padding:11px; font-size:17px; font-weight:700; background:var(--orange); color:#0b1522; }
   .compare { display:flex; flex-direction:column; gap:3px; font-size:12px; font-variant-numeric:tabular-nums; }
+  .compare button:disabled { opacity:.75; }
   .compare button { display:flex; gap:8px; align-items:center; background:none; border:0; padding:2px 0; text-align:left; }
   .compare .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .compare .cars { min-width:88px; text-align:right; }
@@ -396,7 +400,12 @@ function follow(force) {
   else map.easeTo({ ...opts, duration: 900, easing: (t) => t });
 }
 
-addEventListener("resize", () => follow("jump"));
+// Größe neu messen: Drehen, Ein-/Ausblenden der Safari-Leisten, Start als Home-Bildschirm-App.
+function remeasure() { map.resize(); follow("jump"); }
+addEventListener("resize", remeasure);
+addEventListener("orientationchange", () => setTimeout(remeasure, 300));
+if (window.visualViewport) visualViewport.addEventListener("resize", remeasure);
+addEventListener("pageshow", () => setTimeout(remeasure, 100));
 
 // =====================================================================
 // Geschwindigkeit, Position, Fahrtrichtung
@@ -649,6 +658,7 @@ function carsPerMinute(t) {
 
 function brouterMessage(text) {
   if (text.includes("no track found")) return "Keine Route gefunden. Liegen Start und Ziel an befahrbaren Wegen?";
+  if (/watchdog|killed/i.test(text)) return "Die Strecke ist für den öffentlichen Routenserver zu lang (Rechenzeit über 7 s). Kürzere Teilstrecken planen oder ein anderes Profil wählen.";
   if (/retry later/i.test(text)) return "Der Routenserver ist gerade ausgelastet. Bitte in ein paar Sekunden erneut versuchen.";
   if (text.includes("not mapped") || text.includes("operating outside")) return "Start oder Ziel liegt außerhalb des Gebiets, das der Routenserver kennt.";
   return text.trim() || "Keine Antwort vom Routenserver.";
@@ -723,7 +733,8 @@ function locate(r, here) {
 const PLAN_KEY = "tacho.plan.v1";
 const plan = Object.assign({ start: null, dest: null, profile: "trekking", route: null }, store.get(PLAN_KEY, {}));
 let calculating = false, planError = null, comparing = false;
-let comparisons = {}, compKey = null, calcToken = 0, compToken = 0;
+let comparisons = {}, compareErrors = {}, compKey = null, calcToken = 0, compToken = 0;
+let summaryOpen = store.get("tacho.summaryOpen", false);   // Details der Übersicht ausgeklappt
 
 function savePlan() {
   store.set(PLAN_KEY, { start: plan.start, dest: plan.dest, profile: plan.profile, route: plan.route });
@@ -733,7 +744,7 @@ const myPosition = () => (lastFix ? { name: "Meine Position", lat: lastFix.lat, 
 /** Vergleich gilt nur für dieselben Punkte (auf etwa 10 m genau). */
 function prepareComparisons(from, to) {
   const key = [from.lat, from.lon, to.lat, to.lon].map((v) => v.toFixed(4)).join(",");
-  if (key !== compKey) { compKey = key; comparisons = {}; comparing = false; compToken++; }
+  if (key !== compKey) { compKey = key; comparisons = {}; compareErrors = {}; comparing = false; compToken++; }
 }
 
 async function calculate() {
@@ -768,13 +779,13 @@ async function compareAll() {
   if (!plan.dest || !from || comparing) return;
   prepareComparisons(from, plan.dest);
   const token = ++compToken;
-  comparing = true; planError = null; renderPlan();
+  comparing = true; compareErrors = {}; renderPlan();
   for (const p of PROFILES) {
     while (calculating) await new Promise((r) => setTimeout(r, 300));
     if (token !== compToken) return;
     if (comparisons[p.id]) continue;
     try { comparisons[p.id] = await fetchRoute(from, plan.dest, p.id); }
-    catch (e) { if (token !== compToken) return; planError = "Vergleich unvollständig: " + e.message; }
+    catch (e) { if (token !== compToken) return; compareErrors[p.id] = e.message; }
     if (token !== compToken) return;
     renderPlan();
     await new Promise((r) => setTimeout(r, 2500));
@@ -785,7 +796,7 @@ async function compareAll() {
 function clearPlan() {
   calcToken++; compToken++;
   Object.assign(plan, { start: null, dest: null, route: null });
-  comparisons = {}; compKey = null; calculating = false; comparing = false; planError = null;
+  comparisons = {}; compareErrors = {}; compKey = null; calculating = false; comparing = false; planError = null;
   savePlan(); showRoute(); renderPlan(); renderRideInfo();
 }
 
@@ -900,7 +911,8 @@ $("profileBtn").addEventListener("click", () => openMenu($("profileBtn"), [
   ...PROFILES.map((p) => {
     const r = comparisons[p.id];
     return { label: p.name, checked: p.id === plan.profile,
-             sub: r ? `${TRAFFIC[trafficLevel(routeCars(r))].name} · ≈ ${fmtCars(routeCars(r))} · ${fmtKm(routeLength(r))} · ↑ ${Math.round(routeAscent(r))} m` : "",
+             sub: r ? `${TRAFFIC[trafficLevel(routeCars(r))].name} · ≈ ${fmtCars(routeCars(r))} · ${fmtKm(routeLength(r))} · ↑ ${Math.round(routeAscent(r))} m`
+                    : compareErrors[p.id] ? "⚠︎ " + shortError(compareErrors[p.id]) : "",
              action: () => { plan.profile = p.id; savePlan(); calculate(); } };
   }),
   "-",
@@ -1013,6 +1025,14 @@ function profileHTML(r, pos, height) {
     <span class="lbl" style="right:2px;bottom:0">${fmtKm(L)}</span></div>`;
 }
 
+/** Kurzform einer Fehlermeldung für Listen. */
+function shortError(msg) {
+  if (/zu lang/.test(msg)) return "zu lang für den Server";
+  if (/ausgelastet/.test(msg)) return "Server ausgelastet";
+  if (/Keine Route/.test(msg)) return "keine Route";
+  return "Fehler";
+}
+
 const surfaceColor = (s) => SURFACES[s.surface].color;
 const trafficColor = (s) => TRAFFIC[trafficLevel(s.traffic)].color;
 
@@ -1041,19 +1061,33 @@ function renderPlan() {
     html += `<div class="stats">
         <div class="stat"><b>${fmtKm(routeLength(r))}</b><small>Strecke</small></div>
         <div class="stat"><b>↑ ${Math.round(routeAscent(r))} m</b><small>bergauf</small></div>
-        <div class="stat"><b>${fmtDur(r.duration)}</b><small>Fahrzeit</small></div></div>
-      <div class="traffic" style="color:${lvl.color}">🚗 ${esc(lvl.name[0].toUpperCase() + lvl.name.slice(1))} · ≈ ${fmtCars(cars)}<small>grobe Schätzung</small></div>
-      ${profileHTML(r, null, 90)}
-      ${barHTML(r, surfaceColor)}${legendHTML(r, (s) => s.surface, (k) => SURFACES[k])}
-      ${barHTML(r, trafficColor)}${legendHTML(r, (s) => trafficLevel(s.traffic), (k) => TRAFFIC[k])}`;
-    if (Object.keys(comparisons).length > 1 || comparing) {
-      html += `<div class="compare"><div style="opacity:.7;font-weight:600">Vergleich${comparing ? " …" : ""}</div>` +
-        PROFILES.filter((p) => comparisons[p.id]).map((p) => {
-          const c = comparisons[p.id], cc = routeCars(c);
-          return `<button data-profile="${p.id}"><span>${p.id === plan.profile ? "◉" : "○"}</span>
-            <span class="name">${esc(p.name)}</span><span>${fmtKm(routeLength(c))}</span><span>↑ ${Math.round(routeAscent(c))}</span>
-            <span class="cars"><i class="dotc" style="background:${TRAFFIC[trafficLevel(cc)].color}"></i> ${fmtCars(cc)}</span></button>`;
-        }).join("") + "</div>";
+        <div class="stat"><b>${fmtDur(r.duration)}</b><small>Fahrzeit</small></div>
+        <button id="details" class="link">${summaryOpen ? "Weniger ▴" : "Details ▾"}</button></div>
+      <div class="traffic" style="color:${lvl.color}">🚗 ${esc(lvl.name[0].toUpperCase() + lvl.name.slice(1))} · ≈ ${fmtCars(cars)}<small>grobe Schätzung</small></div>`;
+    if (summaryOpen) {
+      html += `${profileHTML(r, null, 90)}
+        ${barHTML(r, surfaceColor)}${legendHTML(r, (s) => s.surface, (k) => SURFACES[k])}
+        ${barHTML(r, trafficColor)}${legendHTML(r, (s) => trafficLevel(s.traffic), (k) => TRAFFIC[k])}`;
+    } else {
+      // Eingeklappt: nur die beiden Streifen, ohne Legende.
+      html += `${barHTML(r, surfaceColor)}${barHTML(r, trafficColor)}`;
+    }
+    const tried = PROFILES.filter((p) => comparisons[p.id] || compareErrors[p.id]);
+    if (tried.length > 1 || comparing) {
+      if (summaryOpen) {
+        html += `<div class="compare"><div style="opacity:.7;font-weight:600">Vergleich${comparing ? " …" : ""}</div>` +
+          tried.map((p) => {
+            const c = comparisons[p.id];
+            if (!c) return `<button disabled><span>⚠︎</span><span class="name">${esc(p.name)}</span>
+              <span class="warn">${esc(shortError(compareErrors[p.id]))}</span></button>`;
+            const cc = routeCars(c);
+            return `<button data-profile="${p.id}"><span>${p.id === plan.profile ? "◉" : "○"}</span>
+              <span class="name">${esc(p.name)}</span><span>${fmtKm(routeLength(c))}</span><span>↑ ${Math.round(routeAscent(c))}</span>
+              <span class="cars"><i class="dotc" style="background:${TRAFFIC[trafficLevel(cc)].color}"></i> ${fmtCars(cc)}</span></button>`;
+          }).join("") + "</div>";
+      } else {
+        html += `<div style="font-size:12px;opacity:.75">Vergleich${comparing ? " läuft …" : `: ${Object.keys(comparisons).length} von ${tried.length} Profilen berechnet`} – unter „Details“</div>`;
+      }
     }
     html += '<button id="rideGo">🚲 Losfahren</button>';
   }
@@ -1062,6 +1096,13 @@ function renderPlan() {
   if (go) go.addEventListener("click", () => setMode("ride"));
   const retry = $("retry");
   if (retry) retry.addEventListener("click", calculate);
+  const details = $("details");
+  if (details) details.addEventListener("click", () => {
+    summaryOpen = !summaryOpen;
+    store.set("tacho.summaryOpen", summaryOpen);
+    renderPlan();
+    fitRoute();
+  });
   sum.querySelectorAll("[data-profile]").forEach((b) => b.addEventListener("click", () => {
     plan.profile = b.dataset.profile; savePlan(); calculate();
   }));

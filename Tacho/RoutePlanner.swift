@@ -16,6 +16,8 @@ final class RoutePlanner: ObservableObject {
     /// Bereits berechnete Routen je Profil für dieselben Start- und Zielpunkte.
     @Published private(set) var comparisons: [RouteProfile: Route] = [:]
     @Published private(set) var isComparing = false
+    /// Profile, die beim Vergleich nicht berechnet werden konnten, mit Fehlermeldung.
+    @Published private(set) var compareErrors: [RouteProfile: String] = [:]
     private var comparisonKey: String?
     private var compareTask: Task<Void, Never>?
 
@@ -83,6 +85,7 @@ final class RoutePlanner: ObservableObject {
             compareTask?.cancel()
             isComparing = false
             comparisons = [:]
+            compareErrors = [:]
             comparisonKey = key
         }
     }
@@ -93,7 +96,7 @@ final class RoutePlanner: ObservableObject {
         guard let destination, let from = start?.coordinate ?? currentLocation, !isComparing else { return }
         prepareComparisons(from: from, to: destination.coordinate)
         isComparing = true
-        errorText = nil
+        compareErrors = [:]
         compareTask = Task {
             defer { if !Task.isCancelled { isComparing = false } }
             for p in RouteProfile.allCases where comparisons[p] == nil {
@@ -105,7 +108,7 @@ final class RoutePlanner: ObservableObject {
                     comparisons[p] = try await BRouter.route(from: from, to: destination.coordinate, profile: p)
                 } catch {
                     guard !Task.isCancelled else { return }
-                    errorText = "Vergleich unvollständig: \(error.localizedDescription)"
+                    compareErrors[p] = error.localizedDescription
                 }
                 try? await Task.sleep(for: .seconds(2.5))
                 guard !Task.isCancelled else { return }
@@ -126,6 +129,7 @@ final class RoutePlanner: ObservableObject {
         compareTask?.cancel()
         isComparing = false
         comparisons = [:]
+        compareErrors = [:]
         comparisonKey = nil
         isCalculating = false
         destination = nil

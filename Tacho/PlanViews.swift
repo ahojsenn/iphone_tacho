@@ -138,7 +138,9 @@ struct PlanPanel: View {
                             } else {
                                 Text(p.name)
                             }
-                            if let r = planner.comparisons[p] {
+                            if let err = planner.compareErrors[p] {
+                                Text("⚠︎ " + Format.shortError(err))
+                            } else if let r = planner.comparisons[p] {
                                 Text("\(r.trafficLevel.name) · ≈ \(Format.cars(r.carsPerMinute)) · \(Format.km(r.length)) · ↑ \(Int(r.ascent.rounded())) m")
                             }
                         }
@@ -236,7 +238,7 @@ struct RouteSummaryPanel: View {
                     .frame(height: 90)
                 SurfaceBar(route: route, showLegend: true)
                 TrafficBar(route: route, showLegend: true)
-                if planner.comparisons.count > 1 || planner.isComparing {
+                if planner.comparisons.count + planner.compareErrors.count > 1 || planner.isComparing {
                     ProfileComparison()
                 }
                 Button(action: onStart) {
@@ -469,7 +471,15 @@ struct ProfileComparison: View {
                 if planner.isComparing { ProgressView().controlSize(.mini).tint(.white) }
             }
             ForEach(RouteProfile.allCases) { p in
-                if let r = planner.comparisons[p] {
+                if let err = planner.compareErrors[p] {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Text(p.name).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(Format.shortError(err)).foregroundStyle(Color(red: 1, green: 0.85, blue: 0.69))
+                    }
+                    .font(.caption)
+                } else if let r = planner.comparisons[p] {
                     Button {
                         planner.profile = p
                     } label: {
@@ -500,6 +510,14 @@ extension String {
 }
 
 enum Format {
+    /// Kurzform einer Fehlermeldung für Listen.
+    static func shortError(_ message: String) -> String {
+        if message.contains("zu lang") { return "zu lang für den Server" }
+        if message.contains("ausgelastet") { return "Server ausgelastet" }
+        if message.contains("Keine Route") { return "keine Route" }
+        return "Fehler"
+    }
+
     static func cars(_ perMinute: Double) -> String {
         perMinute.formatted(.number.precision(.fractionLength(perMinute < 10 ? 1 : 0))) + " Kfz/min"
     }

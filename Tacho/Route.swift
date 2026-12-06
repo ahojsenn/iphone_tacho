@@ -265,6 +265,8 @@ enum BRouter {
             let message: String
             if text.contains("no track found") {
                 message = "Keine Route gefunden. Liegen Start und Ziel an befahrbaren Wegen?"
+            } else if text.contains("watchdog") || text.contains("killed") {
+                message = "Die Strecke ist für den öffentlichen Routenserver zu lang (Rechenzeit über 7 s). Kürzere Teilstrecken planen oder ein anderes Profil wählen."
             } else if text.localizedCaseInsensitiveContains("retry later") {
                 message = "Der Routenserver ist gerade ausgelastet. Bitte in ein paar Sekunden erneut versuchen."
             } else if text.contains("not mapped") || text.contains("operating outside") {
