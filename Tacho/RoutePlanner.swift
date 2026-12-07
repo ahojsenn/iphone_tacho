@@ -6,6 +6,15 @@ import CoreLocation
 /// `n < 0`: Abschnitt beginnt.
 struct CalcProgress {
     var i = 0, n = 0, k = 1, m = 1
+    /// Nur der Teil am geänderten Zwischenhalt wird neu berechnet.
+    var patch = false
+}
+
+/// Änderung an den Zwischenhalten (Index in `vias`, ggf. alte Lage).
+enum ViaChange {
+    case add(Int)
+    case remove(Int, Waypoint)
+    case move(Int, Waypoint)
 }
 
 /// Start, Zwischenhalte, Ziel und berechnete Route. Bleibt über App-Starts erhalten.
@@ -17,13 +26,15 @@ final class RoutePlanner: ObservableObject {
     static let detour = 1.25
 
     /// Startpunkt; `nil` heißt: aktuelle Position.
-    @Published var start: Waypoint? { didSet { save() } }
-    @Published var destination: Waypoint? { didSet { save() } }
+    @Published var start: Waypoint? { didSet { autoFit = true; save() } }
+    @Published var destination: Waypoint? { didSet { autoFit = true; save() } }
+    /// Neue Route automatisch ins Bild holen: nach neuem Start/Ziel ja, nach Zwischenhalt oder Profilwechsel nicht.
+    @Published private(set) var autoFit = true
     /// Selbst gesetzte Zwischenhalte in Fahrtreihenfolge.
     @Published private(set) var vias: [Waypoint] = [] { didSet { save() } }
     /// Grobplanung: nur Luftlinien und Zwischenhalte, noch keine Route.
     @Published private(set) var rough = false { didSet { save() } }
-    @Published var profile: RouteProfile = .trekking { didSet { save() } }
+    @Published var profile: RouteProfile = .trekking { didSet { autoFit = false; save() } }
     /// Etappenlänge in km (0 = keine Etappen).
     @Published var stageKm = 0 { didSet { save() } }
     @Published private(set) var progress: CalcProgress?
@@ -108,19 +119,20 @@ final class RoutePlanner: ObservableObject {
             }
         }
         vias.insert(wp, at: index)
-        viasChanged(currentLocation: currentLocation)
+        viasChanged(.add(index), currentLocation: currentLocation)
     }
 
     func removeVia(at i: Int, currentLocation: CLLocationCoordinate2D?) {
         guard vias.indices.contains(i) else { return }
-        vias.remove(at: i)
-        viasChanged(currentLocation: currentLocation)
+        let old = vias.remove(at: i)
+        viasChanged(.remove(i, old), currentLocation: currentLocation)
     }
 
     func moveVia(at i: Int, to wp: Waypoint, currentLocation: CLLocationCoordinate2D?) {
         guard vias.indices.contains(i) else { return }
+        let old = vias[i]
         vias[i] = wp
-        viasChanged(currentLocation: currentLocation)
+        viasChanged(.move(i, old), currentLocation: currentLocation)
     }
 
     /// Nur den Namen ändern (z. B. nach der Ortssuche), ohne neu zu rechnen.
@@ -129,10 +141,112 @@ final class RoutePlanner: ObservableObject {
         vias[i].name = name
     }
 
-    private func viasChanged(currentLocation: CLLocationCoordinate2D?) {
+    private func viasChanged(_ change: ViaChange, currentLocation: CLLocationCoordinate2D?) {
+        autoFit = false
+        if rough {
+            route = nil
+            save()
+            return
+        }
+        // Mit bestehender Route nur den Teil am Zwischenhalt neu berechnen; die alte bleibt so lange sichtbar.
+        if let old = route, old.profile == profile, !isCalculating {
+            save()
+            patch(old, change, currentLocation: currentLocation)
+            return
+        }
         route = nil
         save()
-        if !rough { calculate(currentLocation: currentLocation) }
+        calculate(currentLocation: currentLocation)
+    }
+
+    /// Neuer, gelöschter oder verschobener Zwischenhalt: Die übrigen Abschnitte der alten Route bleiben;
+    /// neu berechnet werden nur die Abschnitte am Punkt (bei sehr langen nur ein Fenster um den Punkt).
+    private func patch(_ old: Route, _ change: ViaChange, currentLocation: CLLocationCoordinate2D?) {
+        let pts = points(currentLocation: currentLocation).map(\.coordinate)
+        let n = old.points.count
+        let k: Int, previous: CLLocationCoordinate2D?
+        switch change {
+        case .add(let i): k = i; previous = nil
+        case .remove(let i, let w): k = i; previous = w.coordinate
+        case .move(let i, let w): k = i; previous = w.coordinate
+        }
+        let isRemove: Bool = { if case .remove = change { return true } else { return false } }()
+        let nextIndex = isRemove ? k + 1 : k + 2
+        guard n > 1, pts.indices.contains(k), pts.indices.contains(nextIndex) else {
+            route = nil
+            calculate(currentLocation: currentLocation)
+            return
+        }
+        let prev = pts[k], next = pts[nextIndex]
+        let via: CLLocationCoordinate2D? = isRemove ? nil : pts[k + 1]
+        let iPrev = k == 0 ? 0 : old.nearestIndex(to: prev, in: 0...(n - 1))
+        let iNext = nextIndex == pts.count - 1 ? n - 1 : old.nearestIndex(to: next, in: iPrev...(n - 1))
+        let iV = old.nearestIndex(to: previous ?? via!, in: iPrev...max(iPrev, iNext))
+        let d = Self.distance
+        var off = via.map { d($0, old.points[iV].coordinate) } ?? 0
+        if let previous {
+            // Umweg der alten Route über den bisherigen Punkt: so weit muss neu gerechnet werden.
+            let section = old.points[iNext].dist - old.points[iPrev].dist
+            off = max(off, (d(prev, previous) + d(previous, next) - d(prev, next)) / 2, (section - 1.3 * d(prev, next)) / 2)
+        }
+        // Abschnitt passt in eine Anfrage: die Abschnitte am Punkt ganz neu (genauso gut wie alles neu).
+        let window = d(prev, next) <= BRouter.directMaxKm * 1000 ? Double.infinity : min(60_000, max(10_000, 2 * off + 10_000))
+        let dV = old.points[iV].dist
+        var i1 = iV, i2 = iV
+        while i1 > iPrev && old.points[i1].dist > dV - window { i1 -= 1 }
+        while i2 < iNext && old.points[i2].dist < dV + window { i2 += 1 }
+        let p1 = old.points[i1], p2 = old.points[i2]
+        let stops = [p1.coordinate] + (via.map { [$0] } ?? []) + [p2.coordinate]
+
+        task?.cancel()
+        isCalculating = true
+        errorText = nil
+        progress = CalcProgress(patch: true)
+        pending = stops
+        let profile = profile
+        task = Task {
+            do {
+                var pieces: [Route] = []
+                for j in 1..<stops.count where d(stops[j - 1], stops[j]) >= 25 {
+                    pieces.append(try await BRouter.route(from: stops[j - 1], to: stops[j], profile: profile))
+                    guard !Task.isCancelled else { return }
+                }
+                // Ohne neues Stück (Stichfahrt zum gelöschten Zwischenhalt): alte Route davor und danach verbinden.
+                if pieces.isEmpty && (i1 == 0 || i2 == n - 1) { throw BRouter.Failure(message: "nichts zu berechnen") }
+                var legs: [Route] = [], limits: [BRouter.SpikeLimit?] = []
+                if i1 > 0 { legs.append(old.slice(0, i1)); limits.append(nil) }
+                for (j, q) in pieces.enumerated() {
+                    // Stichfahrten nur am Übergang alte Route → neues Stück, nie über feste Punkte hinweg.
+                    limits.append(j == 0 && !legs.isEmpty && i1 != iPrev
+                                  ? .init(back: p1.dist - old.points[iPrev].dist, fwd: q.length) : nil)
+                    legs.append(q)
+                }
+                if i2 < n - 1 {
+                    let back = pieces.last?.length ?? (p1.dist - old.points[iPrev].dist)
+                    limits.append(i2 != iNext ? .init(back: back, fwd: old.points[iNext].dist - p2.dist) : nil)
+                    legs.append(old.slice(i2, n - 1))
+                }
+                var r = BRouter.join(legs, profile: profile, limits: limits)
+                r.legs = nil
+                r.sections = vias.count + 1
+                guard !Task.isCancelled else { return }
+                prepareComparisons(pts)
+                comparisons[profile] = r
+                route = r
+                isCalculating = false
+                pending = nil
+                progress = nil
+                save()
+            } catch {
+                guard !Task.isCancelled else { return }
+                // Anpassen hat nicht geklappt: ganz normal neu berechnen.
+                isCalculating = false
+                pending = nil
+                progress = nil
+                route = nil
+                calculate(currentLocation: currentLocation)
+            }
+        }
     }
 
     func enterRough() {
@@ -145,6 +259,7 @@ final class RoutePlanner: ObservableObject {
     }
 
     func leaveRough(currentLocation: CLLocationCoordinate2D?) {
+        autoFit = true
         rough = false
         calculate(currentLocation: currentLocation)
     }

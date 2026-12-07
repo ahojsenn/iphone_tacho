@@ -304,29 +304,27 @@ struct RouteSummaryPanel: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(route.trafficLevel.color)
                 }
+                if let probe = planner.probe {
+                    ProbeInfo(route: route, distance: probe)
+                }
                 if open {
                     ElevationProfile(route: route, position: nil, probe: planner.probe) { planner.probe = $0 }
                         .frame(height: 90)
+                    SteepLegend(route: route)
                 }
                 if !route.segments.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        SurfaceBar(route: route, showLegend: open)
-                        TrafficBar(route: route, showLegend: open)
+                        SurfaceBar(route: route, showLegend: open, probe: planner.probe)
+                        TrafficBar(route: route, showLegend: open, probe: planner.probe)
                     }
-                    .overlay(alignment: .topLeading) {
+                    .overlay {
                         // Mit dem Finger über die Balken: Stelle auf der Karte zeigen.
                         GeometryReader { geo in
-                            ZStack(alignment: .topLeading) {
-                                if let probe = planner.probe {
-                                    Rectangle().fill(.white).frame(width: 2, height: 8)
-                                        .offset(x: probe / max(route.length, 1) * geo.size.width - 1)
-                                }
-                                Rectangle().fill(.clear).contentShape(Rectangle())
-                                    .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                                        let f = min(max(0, g.location.x / max(geo.size.width, 1)), 1)
-                                        planner.probe = f * route.length
-                                    })
-                            }
+                            Rectangle().fill(.clear).contentShape(Rectangle())
+                                .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                                    let f = min(max(0, g.location.x / max(geo.size.width, 1)), 1)
+                                    planner.probe = f * route.length
+                                })
                         }
                     }
                 }
@@ -399,6 +397,7 @@ struct RouteSummaryPanel: View {
 
     static func progressText(_ p: CalcProgress?) -> String {
         guard let p else { return "Route wird berechnet …" }
+        if p.patch { return "Nur der Teil am Zwischenhalt wird neu berechnet …" }
         let section = p.m > 1 ? "Abschnitt \(p.k) von \(p.m)" : ""
         if p.n > 0 { return "\(section.isEmpty ? "Lange Strecke: " : section + ", ")Teilstück \(p.i) von \(p.n) wird berechnet …" }
         if p.n == 0 { return "\(section.isEmpty ? "Lange Strecke" : section): Weg über Land wird gesucht …" }
@@ -497,6 +496,17 @@ struct ElevationProfile: View {
         }
     }
 
+    private var steep: [(from: Double, to: Double, level: SteepLevel)] { route.steepRanges() }
+
+    /// Punkte (km, Höhe) eines steilen Stücks, mit genauen Rändern.
+    private func steepSamples(_ from: Double, _ to: Double) -> [(Double, Double)] {
+        var out: [(Double, Double)] = []
+        if let e = route.point(atDistance: from)?.ele { out.append((from / 1000, e)) }
+        for p in route.points where p.dist > from && p.dist < to { if let e = p.ele { out.append((p.dist / 1000, e)) } }
+        if let e = route.point(atDistance: to)?.ele { out.append((to / 1000, e)) }
+        return out
+    }
+
     var body: some View {
         let data = samples
         let lo = (data.map(\.ele).min() ?? 0)
@@ -511,6 +521,14 @@ struct ElevationProfile: View {
                 LineMark(x: .value("km", s.km), y: .value("Höhe", s.ele))
                     .foregroundStyle(Color(red: 1, green: 0.54, blue: 0.12))
                     .lineStyle(StrokeStyle(lineWidth: 1.5))
+            }
+            // Steile Stücke farbig unter der Linie.
+            ForEach(Array(steep.enumerated()), id: \.offset) { idx, q in
+                ForEach(steepSamples(q.from, q.to), id: \.0) { km, ele in
+                    AreaMark(x: .value("km", km), yStart: .value("Boden", floor), yEnd: .value("Höhe", ele),
+                             series: .value("Stück", "steil\(idx)"))
+                        .foregroundStyle(q.level.color.opacity(0.85))
+                }
             }
             if let position {
                 RuleMark(x: .value("Position", position / 1000))
@@ -559,6 +577,8 @@ struct ElevationProfile: View {
 struct SurfaceBar: View {
     let route: Route
     let showLegend: Bool
+    /// Markierte Stelle (Meter ab Start).
+    var probe: Double? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -569,6 +589,12 @@ struct SurfaceBar: View {
                     let x1 = s.to / total * size.width
                     ctx.fill(Path(CGRect(x: x0, y: 0, width: max(x1 - x0, 0.5), height: size.height)),
                              with: .color(s.surface.color))
+                }
+                // Markierte Stelle als weiße Linie.
+                if let probe {
+                    let x = probe / total * size.width
+                    ctx.fill(Path(CGRect(x: x - 2, y: 0, width: 4, height: size.height)), with: .color(.black.opacity(0.45)))
+                    ctx.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(.white))
                 }
             }
             .frame(height: 8)
@@ -596,6 +622,8 @@ struct SurfaceBar: View {
 struct TrafficBar: View {
     let route: Route
     let showLegend: Bool
+    /// Markierte Stelle (Meter ab Start).
+    var probe: Double? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -606,6 +634,12 @@ struct TrafficBar: View {
                     let x1 = s.to / total * size.width
                     ctx.fill(Path(CGRect(x: x0, y: 0, width: max(x1 - x0, 0.5), height: size.height)),
                              with: .color(TrafficLevel(carsPerMinute: s.traffic ?? 0).color))
+                }
+                // Markierte Stelle als weiße Linie.
+                if let probe {
+                    let x = probe / total * size.width
+                    ctx.fill(Path(CGRect(x: x - 2, y: 0, width: 4, height: size.height)), with: .color(.black.opacity(0.45)))
+                    ctx.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(.white))
                 }
             }
             .frame(height: 8)
@@ -816,6 +850,126 @@ struct RoughPanel: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(value).font(.title3.weight(.bold)).monospacedDigit()
             Text(label).font(.caption).foregroundStyle(.white.opacity(0.7))
+        }
+    }
+}
+
+/// Werte an der markierten Stelle: Strecke, Höhe, Steigung, Untergrund, Verkehr.
+struct ProbeInfo: View {
+    let route: Route
+    let distance: Double
+
+    var body: some View {
+        let seg = route.segment(atDistance: distance)
+        let ele = route.point(atDistance: distance)?.ele
+        let grade = route.grade(atDistance: distance)
+        FlowRow {
+            item(Text(Format.km(distance)), icon: "mappin")
+            if let ele { item(Text("\(Int(ele.rounded())) m"), icon: "mountain.2") }
+            if let grade {
+                item(Text(abs(grade).formatted(.number.precision(.fractionLength(1))) + " %"),
+                     icon: grade > 0.5 ? "arrow.up.right" : grade < -0.5 ? "arrow.down.right" : "arrow.right")
+            }
+            if let seg {
+                HStack(spacing: 4) {
+                    Circle().fill(seg.surface.color).frame(width: 9, height: 9)
+                    Text(seg.surface.name)
+                }
+                if let cars = seg.traffic {
+                    HStack(spacing: 4) {
+                        Circle().fill(TrafficLevel(carsPerMinute: cars).color).frame(width: 9, height: 9)
+                        Image(systemName: "car.fill")
+                        Text(Format.cars(cars))
+                    }
+                }
+            }
+        }
+        .font(.subheadline.weight(.semibold).monospacedDigit())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func item(_ text: Text, icon: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.caption)
+            text
+        }
+    }
+}
+
+/// Einfache Zeile, die bei Platzmangel umbricht.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 12
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let w = rows.map { $0.width }.max() ?? 0
+        let h = rows.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: proposal.width ?? w, height: h)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for i in row.items {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: .unspecified)
+                x += size.width + spacing
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [(items: [Int], width: CGFloat, height: CGFloat)] {
+        var rows: [(items: [Int], width: CGFloat, height: CGFloat)] = []
+        var cur: [Int] = [], w: CGFloat = 0, h: CGFloat = 0
+        for (i, v) in subviews.enumerated() {
+            let size = v.sizeThatFits(.unspecified)
+            if !cur.isEmpty, w + spacing + size.width > width {
+                rows.append((cur, w, h))
+                cur = []; w = 0; h = 0
+            }
+            w += (cur.isEmpty ? 0 : spacing) + size.width
+            h = max(h, size.height)
+            cur.append(i)
+        }
+        if !cur.isEmpty { rows.append((cur, w, h)) }
+        return rows
+    }
+}
+
+extension SteepLevel {
+    var color: Color {
+        switch self {
+        case .moderate: Color(red: 0.96, green: 0.77, blue: 0.09)
+        case .steep: Color(red: 0.91, green: 0.28, blue: 0.18)
+        case .verySteep: Color(red: 0.64, green: 0.14, blue: 0.62)
+        }
+    }
+}
+
+/// Legende der Steigungsfarben (nur die vorkommenden Stufen).
+struct SteepLegend: View {
+    let route: Route
+
+    var body: some View {
+        let used = Set(route.steepRanges().map(\.level))
+        if !used.isEmpty {
+            FlowRow(spacing: 10) {
+                Text("Steigung:")
+                ForEach(SteepLevel.allCases.filter { used.contains($0) }, id: \.self) { l in
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2).fill(l.color).frame(width: 10, height: 10)
+                        Text(l.name)
+                    }
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.white.opacity(0.85))
         }
     }
 }

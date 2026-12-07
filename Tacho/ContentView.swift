@@ -17,6 +17,8 @@ struct ContentView: View {
     /// Angetippter Zwischenhalt (Menü zum Löschen).
     @State private var selectedVia: Int?
     @State private var importingGPX = false
+    /// Lage der Bedienfelder auf dem Bildschirm, um die Route in den freien Bereich einzupassen.
+    @State private var frames: [String: CGRect] = [:]
 
     /// Karte in Fahrtrichtung drehen (sonst Norden oben). Bleibt über App-Starts erhalten.
     @AppStorage("headsUp") private var headsUp = false
@@ -65,11 +67,14 @@ struct ContentView: View {
                            onProbe: mode == .plan && !planner.rough ? { planner.probe = $0 } : nil,
                            focus: focus,
                            fitRoute: mode == .plan,
+                           autoFit: planner.autoFit,
+                           fitAreas: fitAreas,
                            onLongPress: mode == .plan ? { pendingPoint = PendingPoint(coordinate: $0) } : nil)
                     .frame(width: geo.size.width, height: geo.size.height * 4 / 3)
                     .position(x: geo.size.width / 2, y: geo.size.height * 2 / 3)
             }
             .ignoresSafeArea()
+            .readFrame { frames["screen"] = $0 }
 
             // Bedienelemente innerhalb der sicheren Ränder (Kamera-Aussparung, Home-Leiste).
             GeometryReader { geo in
@@ -91,8 +96,10 @@ struct ContentView: View {
                             PlanPanel(currentLocation: here,
                                       onImportGPX: { importingGPX = true },
                                       onExportGPX: exportPlanGPX) { searchRole = $0 }
+                                .readFrame { frames["plan"] = $0 }
                             Spacer(minLength: 8)
                             styleMenu
+                                .readFrame { frames["style"] = $0 }
                         }
                     }
                     Spacer(minLength: 0)
@@ -103,11 +110,13 @@ struct ContentView: View {
                             RoughPanel(currentLocation: here, onSearchVia: { searchRole = .via($0) }) {
                                 planner.leaveRough(currentLocation: here)
                             }
+                            .readFrame { frames["panel"] = $0 }
                         } else if planner.route != nil || planner.isCalculating || planner.errorText != nil {
                             RouteSummaryPanel(onStart: startRide, onRetry: recalculate) { st in
                                 let pts = planner.route?.points.filter { $0.dist >= st.from.dist && $0.dist <= st.to.dist } ?? []
                                 focus = FocusRequest(id: (focus?.id ?? 0) + 1, coordinates: pts.map(\.coordinate))
                             }
+                            .readFrame { frames["panel"] = $0 }
                         }
                         Spacer(minLength: 8)
                         if mode == .plan {
@@ -117,6 +126,7 @@ struct ContentView: View {
                                     Label("Tour zeigen", systemImage: "map")
                                 }
                                 .buttonStyle(OverlayButtonStyle())
+                                .readFrame { frames["tour"] = $0 }
                             }
                         } else if !following {
                             Button {
@@ -134,6 +144,7 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 240)
                     .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 9))
+                    .readFrame { frames["picker"] = $0 }
                     .colorScheme(.dark)
                     // Dauerhaft sichtbare Quellenangabe unten im Bild.
                     Text(mapStyle.attribution)
@@ -220,6 +231,22 @@ struct ContentView: View {
     }
 
     private var here: CLLocationCoordinate2D? { speedModel.location?.coordinate }
+
+    /// Freie Bereiche der Karte (Ränder in Bildschirmpunkten): (a) zwischen den Feldern oben und unten,
+    /// (b) rechts neben den Feldern links (iPad, Querformat).
+    private var fitAreas: [UIEdgeInsets] {
+        guard let screen = frames["screen"], screen.height > 0 else { return [] }
+        let W = screen.width, H = screen.height
+        let plan = frames["plan"], style = frames["style"], panel = frames["panel"]
+        let lowest = min(frames["tour"]?.minY ?? H, frames["picker"]?.minY ?? H, H)
+        var areas = [UIEdgeInsets(top: max(plan?.maxY ?? 0, style?.maxY ?? 0) + 14, left: 20,
+                                  bottom: H - min(panel?.minY ?? H, lowest) + 14, right: 20)]
+        let besideX = max(plan?.maxX ?? 0, panel?.maxX ?? 0)
+        if besideX < W - 220 {
+            areas.append(UIEdgeInsets(top: (style?.maxY ?? 0) + 14, left: besideX + 14, bottom: H - lowest + 14, right: 20))
+        }
+        return areas
+    }
 
     private func importGPX(_ result: Result<URL, Error>) {
         do {
@@ -453,4 +480,16 @@ private struct ActivityView: UIViewControllerRepresentable {
         .environmentObject(SpeedModel(track: track))
         .environmentObject(track)
         .environmentObject(RoutePlanner())
+}
+
+extension View {
+    /// Lage der Ansicht auf dem Bildschirm melden (beim Verschwinden: nil).
+    func readFrame(_ set: @escaping (CGRect?) -> Void) -> some View {
+        background(GeometryReader { g in
+            Color.clear
+                .onAppear { set(g.frame(in: .global)) }
+                .onChange(of: g.frame(in: .global)) { _, f in set(f) }
+                .onDisappear { set(nil) }
+        })
+    }
 }

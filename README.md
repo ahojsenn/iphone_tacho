@@ -70,8 +70,11 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
 - **GPX:** Im Planen-Feld „GPX“: Track laden (wird zur Route) oder Punkte laden (werden zur Grobplanung);
   geplante Route bzw. Punkte als GPX speichern/teilen.
 - **Höhenprofil ↔ Karte:** Profil oder Balken antippen/überstreichen zeigt die Stelle auf der Karte;
-  Tipp auf die Route zeigt die Stelle im Profil. „Tour zeigen“ holt die ganze Tour ins Bild.
-- Beim Ändern von Zwischenhalten werden nur die betroffenen Abschnitte neu berechnet.
+  Tipp auf die Route zeigt die Stelle im Profil, mit Höhe, Steigung, Belag und Kfz/min.
+  „Tour zeigen“ holt die ganze Tour bildschirmfüllend in den freien Teil der Karte.
+- **Steigungen:** im Höhenprofil farbig markiert (gelb 4–7 %, rot 7–10 %, lila über 10 %).
+- Beim Ändern von Zwischenhalten werden nur die betroffenen Abschnitte neu berechnet; der Kartenausschnitt bleibt.
+- **App:** Zwei-Finger-Scrollen auf dem Trackpad zoomt die Karte (wie im Web).
 - **Grobplanungsseite:** https://ahojsenn.github.io/iphone_tacho/grob.html – Start, Ziel und
   Zwischenpunkte von Hand setzen, nur Luftlinien; mit geschätzter Wegstrecke, Tagen und GPX-Export.
 - **Lange Strecken:** Was der öffentliche BRouter-Server nicht in 7 s schafft, rechnet Tacho in Teilstücken

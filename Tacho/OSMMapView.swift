@@ -41,8 +41,12 @@ struct OSMMapView: UIViewRepresentable {
     var focus: FocusRequest? = nil
     /// Beim Planen: neue Routen ganz ins Bild holen.
     var fitRoute = false
+    /// Neue Route bzw. laufende Berechnung automatisch einpassen (nur nach neuem Start/Ziel, und nur wenn nötig).
+    var autoFit = true
     /// Freizuhaltender Rand oben/unten (Punkte) für Bedienfelder über der Karte.
     var fitInsets = UIEdgeInsets(top: 220, left: 30, bottom: 320, right: 30)
+    /// Gemessene freie Bereiche (Ränder in Bildschirmpunkten); eingepasst wird in den, der die Route am größten zeigt.
+    var fitAreas: [UIEdgeInsets] = []
     /// Langes Drücken auf die Karte.
     var onLongPress: ((CLLocationCoordinate2D) -> Void)? = nil
 
@@ -75,10 +79,17 @@ struct OSMMapView: UIViewRepresentable {
         let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.userPinched(_:)))
         let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.longPressed(_:)))
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
-        for g in [pan, pinch, press, tap] as [UIGestureRecognizer] {
+        // Scrollen mit zwei Fingern auf dem Trackpad (bzw. Mausrad) zoomt, wie in der Web-App.
+        let scroll = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.scrolled(_:)))
+        scroll.allowedScrollTypesMask = .all
+        scroll.allowedTouchTypes = []
+        for g in [pan, pinch, press, tap, scroll] as [UIGestureRecognizer] {
             g.delegate = context.coordinator
             mapView.addGestureRecognizer(g)
         }
+        context.coordinator.scrollRecognizer = scroll
+        Coordinator.disableScrollPanning(in: mapView, except: [pan, scroll])
+        DispatchQueue.main.async { Coordinator.disableScrollPanning(in: mapView, except: [pan, scroll]) }
         // Einfacher Tipp erst, wenn es kein Doppeltipp (Zoomen) ist.
         for v in [mapView] + mapView.subviews + mapView.subviews.flatMap(\.subviews) {
             for r in v.gestureRecognizers ?? [] where (r as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 {
@@ -95,13 +106,14 @@ struct OSMMapView: UIViewRepresentable {
         c.onLongPress = onLongPress
         c.onSelectProfile = onSelectProfile
         c.onTapMap = onTapMap
+        c.fitAreas = fitAreas
         c.onMoveVia = onMoveVia
         c.onSelectVia = onSelectVia
         c.updateRough(on: mapView, points: fitRoute ? roughPoints : [])
         c.updateVias(on: mapView, vias: fitRoute ? vias : [])
         c.updateAlternatives(on: mapView, routes: fitRoute ? alternatives : [])
-        c.updatePending(on: mapView, pending: fitRoute ? pending : nil, insets: fitInsets)
-        c.updateRoute(on: mapView, route: route, fit: fitRoute, insets: fitInsets)
+        c.updatePending(on: mapView, pending: fitRoute ? pending : nil, autoFit: autoFit, insets: fitInsets)
+        c.updateRoute(on: mapView, route: route, fit: fitRoute, autoFit: autoFit, insets: fitInsets)
         c.updateWaypoints(on: mapView, start: start, destination: destination)
         c.updateStages(on: mapView, ends: fitRoute ? stageEnds : [])
         c.onProbe = onProbe
@@ -158,6 +170,47 @@ struct OSMMapView: UIViewRepresentable {
                 if following { following = false }
             case .ended, .cancelled, .failed:
                 userInteracting = false
+            default: break
+            }
+        }
+
+        weak var scrollRecognizer: UIPanGestureRecognizer?
+        private var lastScroll: CGPoint = .zero
+
+        /// Die Karte selbst soll beim Trackpad-Scrollen nicht verschieben (das übernimmt `scrolled` als Zoom).
+        static func disableScrollPanning(in view: UIView, except own: [UIGestureRecognizer]) {
+            for r in view.gestureRecognizers ?? [] where !own.contains(r) {
+                (r as? UIPanGestureRecognizer)?.allowedScrollTypesMask = []
+            }
+            for v in view.subviews { disableScrollPanning(in: v, except: own) }
+        }
+
+        /// Trackpad-Scrollen: nach oben/unten zoomen, um die Stelle unter dem Zeiger
+        /// (beim Folgen um die Mitte, damit die eigene Position bleibt).
+        @objc func scrolled(_ g: UIPanGestureRecognizer) {
+            guard let mapView = g.view as? MKMapView else { return }
+            switch g.state {
+            case .began:
+                userInteracting = true
+                lastScroll = .zero
+            case .changed:
+                let t = g.translation(in: mapView)
+                let dy = t.y - lastScroll.y
+                lastScroll = t
+                guard dy != 0 else { return }
+                let factor = pow(2, dy / 150)
+                let rect = mapView.visibleMapRect
+                let at = following ? CGPoint(x: mapView.bounds.midX, y: mapView.bounds.midY) : g.location(in: mapView)
+                let p = MKMapPoint(mapView.convert(at, toCoordinateFrom: mapView))
+                // Nicht weiter hinein als etwa Zoomstufe 19, nicht weiter hinaus als die ganze Welt.
+                let width = min(max(rect.width / factor, 300), MKMapRect.world.width)
+                let k = width / rect.width
+                let newRect = MKMapRect(x: p.x - (p.x - rect.origin.x) * k, y: p.y - (p.y - rect.origin.y) * k,
+                                        width: width, height: rect.height * k)
+                mapView.setVisibleMapRect(newRect, animated: false)
+            case .ended, .cancelled, .failed:
+                userInteracting = false
+                lastCenter = nil
             default: break
             }
         }
@@ -358,7 +411,7 @@ struct OSMMapView: UIViewRepresentable {
         private var pendingLine: PendingLine?
         private var pendingKey: String?
 
-        func updatePending(on mapView: MKMapView, pending: [CLLocationCoordinate2D]?, insets: UIEdgeInsets) {
+        func updatePending(on mapView: MKMapView, pending: [CLLocationCoordinate2D]?, autoFit: Bool, insets: UIEdgeInsets) {
             let key = pending.map { $0.map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }.joined(separator: ">") }
             guard key != pendingKey else { return }
             pendingKey = key
@@ -369,12 +422,33 @@ struct OSMMapView: UIViewRepresentable {
             mapView.addOverlay(line, level: .aboveLabels)
             pendingLine = line
             // Gleich das Gebiet zwischen Start und Ziel zeigen, nicht erst nach der Antwort des Servers.
-            fit(mapView, rect: line.boundingMapRect, insets: insets, minSize: 3000)
+            if autoFit { fit(mapView, rect: line.boundingMapRect, insets: insets, minSize: 3000) }
         }
 
         /// Rechteck ins Bild holen, frei von den Bedienfeldern; Norden oben.
-        private func fit(_ mapView: MKMapView, rect: MKMapRect, insets: UIEdgeInsets, minSize: Double = 0) {
+        var fitAreas: [UIEdgeInsets] = []
+
+        /// Unter den gemessenen freien Bereichen den nehmen, in dem `rect` am größten erscheint.
+        private func bestArea(for rect: MKMapRect, in mapView: MKMapView, fallback: UIEdgeInsets) -> UIEdgeInsets {
+            // Sichtbar ist nur das obere Dreiviertel der (4/3 Bildschirm hohen) Kartenansicht.
+            let w = mapView.bounds.width, h = mapView.bounds.height * 3 / 4
+            let a = mapView.convert(MKMapPoint(x: rect.minX, y: rect.minY).coordinate, toPointTo: mapView)
+            let b = mapView.convert(MKMapPoint(x: rect.maxX, y: rect.maxY).coordinate, toPointTo: mapView)
+            let rw = max(abs(b.x - a.x), 1), rh = max(abs(b.y - a.y), 1)
+            func scale(_ e: UIEdgeInsets) -> CGFloat { min((w - e.left - e.right) / rw, (h - e.top - e.bottom) / rh) }
+            let usable = fitAreas.filter { w - $0.left - $0.right > 80 && h - $0.top - $0.bottom > 80 }
+            return usable.max { scale($0) < scale($1) } ?? fallback
+        }
+
+        private func fit(_ mapView: MKMapView, rect: MKMapRect, insets: UIEdgeInsets, minSize: Double = 0, ifNeeded: Bool = false) {
             guard mapView.bounds.height > 0 else { return }
+            let insets = bestArea(for: rect, in: mapView, fallback: insets)
+            // Automatisch nur, wenn etwas außerhalb des freien Bereichs liegt: kein unnötiges Heraus- oder Hineinzoomen.
+            if ifNeeded {
+                let free = mapView.bounds.inset(by: insets)
+                let corners = [MKMapPoint(x: rect.minX, y: rect.minY), MKMapPoint(x: rect.maxX, y: rect.maxY)]
+                if corners.allSatisfy({ free.contains(mapView.convert($0.coordinate, toPointTo: mapView)) }) { return }
+            }
             hasCentered = true
             lastCenter = nil
             var rect = rect
@@ -391,7 +465,7 @@ struct OSMMapView: UIViewRepresentable {
             mapView.setVisibleMapRect(rect, edgePadding: padding, animated: true)
         }
 
-        func updateRoute(on mapView: MKMapView, route: Route?, fit: Bool, insets: UIEdgeInsets) {
+        func updateRoute(on mapView: MKMapView, route: Route?, fit: Bool, autoFit: Bool, insets: UIEdgeInsets) {
             if route?.id != routeID {
                 routeID = route?.id
                 if let routeLine { mapView.removeOverlay(routeLine) }
@@ -412,6 +486,7 @@ struct OSMMapView: UIViewRepresentable {
             let key = routeID.uuidString
             guard key != fittedKey, mapView.bounds.height > 0 else { return }
             fittedKey = key
+            guard autoFit else { return }
             // Samt den verglichenen Routen, damit alle Varianten zu sehen sind.
             let rect = altLines.reduce(routeLine.boundingMapRect) { $0.union($1.boundingMapRect) }
             self.fit(mapView, rect: rect, insets: insets)

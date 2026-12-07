@@ -127,10 +127,17 @@
   .profile { position:relative; }
   .profile svg { display:block; width:100%; }
   .profile .lbl { position:absolute; font-size:10px; opacity:.75; }
+  .steepLegend { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:11px; opacity:.85; margin-top:-4px; }
+  .steepLegend span { display:inline-flex; align-items:center; gap:4px; }
+  .steepLegend i { width:10px; height:10px; border-radius:2px; display:inline-block; }
   /* Zeiger über Höhenprofil und Balken: zeigt den Punkt auf der Karte */
   #summary .profile, #summary .bar { cursor:crosshair; touch-action:pan-y; }
   .hcur { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:#fff;
-          box-shadow:0 0 0 1px rgba(0,0,0,.45); pointer-events:none; }
+          box-shadow:0 0 0 1px rgba(0,0,0,.45); pointer-events:none; z-index:1; }
+  .probeInfo { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; font-size:13px; font-weight:600;
+               padding:5px 8px; border-radius:8px; background:rgba(255,255,255,.1); }
+  .probeInfo[hidden] { display:none; }
+  .probeInfo span { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
   .hoverMark { pointer-events:none; display:flex; flex-direction:column; align-items:center; }
   .hoverMark i { width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid #ff8a1f;
                  box-shadow:0 1px 4px rgba(0,0,0,.5); }
@@ -872,15 +879,21 @@ async function fetchSpan(a, b, fixedEnd, profile, depth) {
 }
 
 /** Teilstücke zu einer Route zusammensetzen (Strecke, Höhenmeter, Abschnitte, Zeit). */
+/**
+ * Teilstücke zu einer Route verbinden. `cutSpikes`: true/false für alle Übergänge oder eine Liste je
+ * Übergang (Index des folgenden Teilstücks): false bzw. { back, fwd } = höchstens so weit (Meter)
+ * vor bzw. nach dem Übergang darf eine Stichfahrt herausgeschnitten werden.
+ */
 function joinLegs(legs, profile, cutSpikes = true) {
   const points = [], segments = [];
   let rawLength = 0, rawDuration = 0;
   legs.forEach((leg, li) => {
     rawLength += routeLength(leg); rawDuration += leg.duration;
     let skip = 0;   // so viele Punkte am Anfang des Teilstücks fallen weg
-    if (li && cutSpikes) {
+    const allow = Array.isArray(cutSpikes) ? cutSpikes[li] : cutSpikes;
+    if (li && allow) {
       // Stichfahrt am Zwischenpunkt? Dann das Stück hin und zurück herausschneiden.
-      const cut = findSpike(points, leg.points);
+      const cut = findSpike(points, leg.points, allow.back, allow.fwd);
       if (cut) {
         points.length = cut.a + 1;
         const end = points[cut.a].dist;
@@ -916,13 +929,13 @@ function joinLegs(legs, profile, cutSpikes = true) {
  * und einen am Anfang des neuen Teilstücks (b), die an derselben Stelle liegen (≈ 50 m).
  * Gewählt wird das Paar, das am meisten Hin-und-zurück entfernt. Ohne Fund: null.
  */
-function findSpike(prev, next) {
+function findSpike(prev, next, back = 150000, fwd = 150000) {
   if (prev.length < 2 || next.length < 2) return null;
-  const WINDOW = 150000, cell = (q) => Math.round(q.lat * 2000) + "," + Math.round(q.lon * 1300);
+  const cell = (q) => Math.round(q.lat * 2000) + "," + Math.round(q.lon * 1300);
   const endDist = prev[prev.length - 1].dist, seen = new Map();
-  for (let i = prev.length - 1; i >= 0 && endDist - prev[i].dist <= WINDOW; i--) seen.set(cell(prev[i]), i);   // früheste gewinnt
+  for (let i = prev.length - 1; i >= 0 && endDist - prev[i].dist <= back; i--) seen.set(cell(prev[i]), i);   // früheste gewinnt
   let best = null;
-  for (let j = 1; j < next.length && next[j].dist <= WINDOW; j++) {
+  for (let j = 1; j < next.length && next[j].dist - next[0].dist <= fwd; j++) {
     const i = seen.get(cell(next[j]));
     if (i === undefined || distance(prev[i], next[j]) > 60) continue;
     const removed = (endDist - prev[i].dist) + next[j].dist;
@@ -1073,20 +1086,127 @@ function viaInsertIndex(p) {
 /** Zwischenhalt einfügen; `at` = Position in plan.vias (sonst passend eingereiht). */
 function addVia(p, at) {
   const via = { name: p.name || "Zwischenhalt", lat: p.lat, lon: p.lon };
-  plan.vias.splice(at ?? viaInsertIndex(via), 0, via);
+  const index = at ?? viaInsertIndex(via);
+  plan.vias.splice(index, 0, via);
   if (!p.name) nameVia(via);
-  viasChanged();
+  viasChanged({ type: "add", index });
 }
 
 function removeVia(i) {
-  plan.vias.splice(i, 1);
-  viasChanged();
+  const [old] = plan.vias.splice(i, 1);
+  viasChanged({ type: "remove", index: i, old });
 }
 
-function viasChanged() {
+/** Zwischenhalt geändert (`change`: add/remove/move mit Index und ggf. alter Lage). */
+function viasChanged(change) {
+  const old = plan.route;
+  if (plan.rough) { plan.route = null; savePlan(); renderPlan(); showRough(); showMarkers(); return; }
+  // Mit bestehender Route nur das Stück um den Zwischenhalt neu berechnen.
+  if (change && old && old.profile === plan.profile && !calculating) { savePlan(); patchRoute(old, change); return; }
   plan.route = null;
   savePlan();
-  if (plan.rough) { renderPlan(); showRough(); showMarkers(); } else calculate();
+  calculate();
+}
+
+/** Index des Routenpunkts, der `p` am nächsten liegt (zwischen i0 und i1). */
+function nearestIndex(r, p, i0, i1) {
+  let best = Infinity, bi = i0;
+  const k = Math.cos(p.lat * Math.PI / 180);
+  for (let i = i0; i <= i1; i++) {
+    const q = r.points[i], dx = (q.lon - p.lon) * k, dy = q.lat - p.lat, d = dx * dx + dy * dy;
+    if (d < best) { best = d; bi = i; }
+  }
+  return bi;
+}
+
+/** Stück einer Route zwischen zwei Punkt-Indizes, Strecken ab 0, Abschnitte zugeschnitten. */
+function sliceRoute(r, i0, i1) {
+  const d0 = r.points[i0].dist, d1 = r.points[i1].dist, a0 = r.points[i0].ascent;
+  const points = r.points.slice(i0, i1 + 1).map((q) => ({ ...q, dist: q.dist - d0, ascent: q.ascent - a0 }));
+  const segments = r.segments.filter((g) => g.to > d0 && g.from < d1)
+    .map((g) => ({ ...g, from: Math.max(g.from, d0) - d0, to: Math.min(g.to, d1) - d0 }));
+  const L = routeLength(r) || 1;
+  return { profile: r.profile, points, segments, duration: r.duration * (d1 - d0) / L };
+}
+
+/**
+ * Neuer, gelöschter oder verschobener Zwischenhalt: Die übrigen Abschnitte der alten Route bleiben;
+ * neu berechnet werden nur die Abschnitte am Punkt (bei sehr langen nur ein Fenster um den Punkt).
+ */
+async function patchRoute(old, change) {
+  const pts = planPoints(), n = old.points.length, k = change.index;
+  const prev = pts[k], next = pts[change.type === "remove" ? k + 1 : k + 2];
+  const via = change.type === "remove" ? null : pts[k + 1];
+  if (!prev || !next || n < 2) { plan.route = null; calculate(); return; }
+  const iPrev = k === 0 ? 0 : nearestIndex(old, prev, 0, n - 1);
+  const iNext = next === plan.dest ? n - 1 : nearestIndex(old, next, iPrev, n - 1);
+  const anchor = change.old || via;
+  const iV = nearestIndex(old, anchor, iPrev, iNext);
+  // Wie weit vor und nach der Stelle neu gerechnet wird: je größer der Umweg, desto mehr.
+  const detour = (q) => (distance(prev, q) + distance(q, next) - distance(prev, next)) / 2;
+  let off = via ? distance(via, old.points[iV]) : 0;
+  if (change.old) {
+    // Umweg der alten Route über den bisherigen Punkt: so weit muss neu gerechnet werden.
+    const section = old.points[iNext].dist - old.points[iPrev].dist;
+    off = Math.max(off, detour(change.old), (section - 1.3 * distance(prev, next)) / 2);
+  }
+  // Abschnitt passt in eine Anfrage: die beiden Abschnitte am Punkt ganz neu (genauso gut wie alles neu).
+  // Sehr lange Abschnitte: nur ein Fenster um den Punkt, der Rest der Route bleibt.
+  const K = distance(prev, next) <= DIRECT_MAX_KM * 1000 ? Infinity : Math.min(60000, Math.max(10000, 2 * off + 10000));
+  const dV = old.points[iV].dist;
+  let i1 = iV, i2 = iV;
+  while (i1 > iPrev && old.points[i1].dist > dV - K) i1--;
+  while (i2 < iNext && old.points[i2].dist < dV + K) i2++;
+  const P1 = old.points[i1], P2 = old.points[i2];
+
+  const token = ++calcToken, profile = plan.profile;
+  calculating = true; planError = null; progress = { patch: true };
+  renderPlan();
+  showPending(via ? [P1, via, P2] : [P1, P2]);
+  try {
+    const stops = via ? [P1, via, P2] : [P1, P2], pieces = [];
+    for (let j = 1; j < stops.length; j++) {
+      if (distance(stops[j - 1], stops[j]) < 25) continue;
+      pieces.push(await fetchRoute(stops[j - 1], stops[j], profile));
+      if (token !== calcToken) return;
+    }
+    // Ohne neues Stück (Stichfahrt zum gelöschten Zwischenhalt): alte Route davor und danach direkt verbinden.
+    if (!pieces.length && (i1 === 0 || i2 === n - 1)) throw new Error("nichts zu berechnen");
+    const legs = [], cuts = [];
+    if (i1 > 0) legs.push(sliceRoute(old, 0, i1));
+    pieces.forEach((q, j) => {
+      // Am Übergang alte Route → neues Stück Stichfahrten herausschneiden, aber nicht über
+      // einen festen Punkt (Zwischenhalt, Start) hinweg und nicht am geänderten Zwischenhalt.
+      cuts[legs.length] = j === 0 && legs.length && i1 !== iPrev ? { back: P1.dist - old.points[iPrev].dist, fwd: routeLength(q) } : false;
+      legs.push(q);
+    });
+    if (i2 < n - 1) {
+      cuts[legs.length] = i2 === iNext ? false
+        : pieces.length ? { back: routeLength(pieces[pieces.length - 1]), fwd: old.points[iNext].dist - P2.dist }
+        : { back: P1.dist - old.points[iPrev].dist, fwd: old.points[iNext].dist - P2.dist };
+      legs.push(sliceRoute(old, i2, n - 1));
+    }
+    const r = joinLegs(legs, profile, cuts);
+    r.legs = undefined;
+    r.sections = plan.vias.length + 1;
+    if (token !== calcToken) return;
+    prepareComparisons(plan.start || myPosition(), plan.dest);
+    comparisons[profile] = r;
+    plan.route = r;
+    savePlan();
+    calculating = false; progress = null;
+    showPending(null);
+    renderPlan();
+    showRoute(false);
+  } catch (e) {
+    if (token !== calcToken) return;
+    // Hat das Anpassen nicht geklappt: ganz normal neu berechnen.
+    console.warn("Route anpassen fehlgeschlagen, berechne neu:", e && e.message);
+    calculating = false; progress = null;
+    showPending(null);
+    plan.route = null;
+    calculate();
+  }
 }
 
 /** Ortsname zu einem Zwischenhalt (Photon, umgekehrte Suche). */
@@ -1108,6 +1228,7 @@ function enterRough() {
 }
 function leaveRough() {
   plan.rough = false;
+  autoFit = true;
   savePlan(); showRough(); calculate();
 }
 
@@ -1149,20 +1270,25 @@ async function fetchPlanRoute(from, profile, onProgress, guide) {
 const sectionCache = new Map(), SECTION_CACHE_MAX = 60;
 const sectionKey = (a, b, profile) => `${profile}:${a.lat.toFixed(5)},${a.lon.toFixed(5)}>${b.lat.toFixed(5)},${b.lon.toFixed(5)}`;
 
+/** Nach neuem Start oder Ziel die Karte einpassen; bei Zwischenhalten oder Profilwechsel nicht. */
+let autoFit = true;
+
 async function calculate() {
+  const fit = autoFit;
+  autoFit = false;
   if (!plan.dest) { renderPlan(); return; }
   const from = plan.start || myPosition();
   if (!from) { planError = "Eigene Position noch unbekannt. Start bitte selbst wählen."; renderPlan(); return; }
-  if (plan.rough) { calculating = false; planError = null; renderPlan(); showRough(true); return; }
+  if (plan.rough) { calculating = false; planError = null; renderPlan(); showRough(fit); return; }
   prepareComparisons(from, plan.dest);
   planError = null;
   const cached = comparisons[plan.profile];
-  if (cached) { plan.route = cached; calculating = false; savePlan(); renderPlan(); showRoute(true); return; }
+  if (cached) { plan.route = cached; calculating = false; savePlan(); renderPlan(); showRoute(fit); return; }
   const token = ++calcToken, profile = plan.profile;
   calculating = true; orsWarning = null; renderPlan();
   // Schon während der Berechnung das Gebiet zwischen Start und Ziel zeigen.
   showPending(planPoints());
-  if (mode === "plan") fitPoints(planPoints().map((q) => [q.lon, q.lat]), 15);
+  if (mode === "plan" && fit) fitPoints(planPoints().map((q) => [q.lon, q.lat]), 15);
   try {
     const guide = Object.values(comparisons)[0];
     const r = await fetchPlanRoute(from, profile, (i, n, k, m) => {
@@ -1181,7 +1307,7 @@ async function calculate() {
   showPending(null);
   renderPlan();
   // Erst nach dem Zeichnen der Übersicht einpassen, damit sie die Route nicht verdeckt.
-  if (!planError) showRoute(true);
+  if (!planError) showRoute(fit);
 }
 
 /** Übrige Profile nacheinander berechnen, mit Pausen, damit der öffentliche Server nicht bremst. */
@@ -1217,6 +1343,7 @@ function clearPlan() {
 
 function setWaypoint(role, wp) {
   if (role === "start") plan.start = wp; else plan.dest = wp;
+  autoFit = true;
   savePlan();
   showMarkers();
   // Nur ein Punkt bekannt: gleich dorthin, damit man sieht, wo gesucht wurde.
@@ -1249,9 +1376,14 @@ function showMarkers() {
     el.textContent = i + 1;
     el.title = v.name;
     const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([v.lon, v.lat]).addTo(map);
-    m.on("dragstart", () => { viaDragged = true; });
+    let before = null;
+    m.on("dragstart", () => { viaDragged = true; before = { lat: v.lat, lon: v.lon }; });
     m.on("drag", () => { const ll = m.getLngLat(); v.lat = ll.lat; v.lon = ll.lng; showRough(); });
-    m.on("dragend", () => { v.name = "Zwischenhalt"; nameVia(v); viasChanged(); setTimeout(() => (viaDragged = false), 300); });
+    m.on("dragend", () => {
+      v.name = "Zwischenhalt"; nameVia(v);
+      viasChanged(before ? { type: "move", index: i, old: before } : null);
+      setTimeout(() => (viaDragged = false), 300);
+    });
     el.addEventListener("click", (e) => {
       e.stopPropagation();
       if (viaDragged) return;
@@ -1325,26 +1457,47 @@ function showRough(fit) {
 }
 
 /** Beim Planen die ganze Route (samt verglichenen) ins Bild holen, frei von den Bedienfeldern. */
-function fitRoute() {
+function fitRoute(ifNeeded = false) {
   if (!plan.route) return;
   const pts = [plan.route, ...Object.values(comparisons)].flatMap((r) => r.points.map((p) => [p.lon, p.lat]));
-  fitPoints(pts, 17);
+  fitPoints(pts, 17, ifNeeded);
 }
 
 /** Punkte ins Bild holen, frei von den Bedienfeldern oben und unten (bzw. rechts im Querformat). */
-function fitPoints(pts, maxZoom) {
+function fitPoints(pts, maxZoom, ifNeeded = false) {
   const b = new maplibregl.LngLatBounds();
   pts.forEach((p) => b.extend(p));
   requestAnimationFrame(() => {
     const h = map.getContainer().clientHeight, w = map.getContainer().clientWidth;
-    const sum = $("summary").getBoundingClientRect(), sumBeside = !$("summary").hidden && sum.left > w / 2 && sum.top < h / 2;
-    let top = $("planTop").getBoundingClientRect().bottom + 20;
-    let bottom = h - (sumBeside || $("summary").hidden ? $("modeSwitch") : $("bottomRow")).getBoundingClientRect().top + 20;
-    let left = 30, right = sumBeside ? w - sum.left + 20 : 30;
-    if (top + bottom > h - 80) { const k = (h - 80) / (top + bottom); top *= k; bottom *= k; }
-    if (left + right > w - 80) { const k = (w - 80) / (left + right); left *= k; right *= k; }
+    const box = (el) => (el && !el.hidden && el.offsetParent !== null ? el.getBoundingClientRect() : null);
+    const panel = box($("planPanel")), style = box(document.querySelector("#planTop .styleBtn"));
+    const sum = box($("summary")), tour = box($("showTour")), modes = box($("modeSwitch"));
+    const lowest = Math.min(...[tour, modes].filter(Boolean).map((q) => q.top), h);
+    // Übersicht rechts (Querformat) oder unten links.
+    const sumRight = sum && sum.left > w / 2, sumLow = sum && !sumRight;
+    const right = sumRight ? w - sum.left + 16 : 24;
+    // Freie Bereiche: (a) zwischen den Feldern oben und unten, (b) rechts neben den Feldern links.
+    const areas = [{
+      top: Math.max(panel ? panel.bottom : 0, style && !sumRight ? style.bottom : 0) + 16,
+      bottom: h - Math.min(sumLow ? sum.top : h, lowest) + 16, left: 24, right,
+    }];
+    const besideX = Math.max(panel ? panel.right : 0, sumLow ? sum.right : 0);
+    if (besideX < w - right - 220) {
+      areas.push({ top: (style && !sumRight ? style.bottom : 0) + 16, bottom: h - lowest + 16, left: besideX + 16, right });
+    }
+    // Den Bereich nehmen, in dem die Punkte am größten erscheinen.
+    const sw = map.project(b.getSouthWest()), ne = map.project(b.getNorthEast());
+    const bw = Math.max(Math.abs(ne.x - sw.x), 1), bh = Math.max(Math.abs(ne.y - sw.y), 1);
+    const scale = (a) => Math.min((w - a.left - a.right) / bw, (h - a.top - a.bottom) / bh);
+    const area = areas.filter((a) => w - a.left - a.right > 80 && h - a.top - a.bottom > 80)
+      .sort((x, y) => scale(y) - scale(x))[0] || { top: 20, bottom: 20, left: 20, right: 20 };
+    // Nur bei Bedarf: wenn alles schon im freien Bereich liegt, nichts verändern.
+    if (ifNeeded && pts.every((p) => {
+      const q = map.project(p);
+      return q.x >= area.left && q.x <= w - area.right && q.y >= area.top && q.y <= h - area.bottom;
+    })) return;
     map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
-    map.fitBounds(b, { padding: { top, bottom, left, right }, bearing: 0, duration: 700, maxZoom });
+    map.fitBounds(b, { padding: area, bearing: 0, duration: 700, maxZoom });
   });
 }
 
@@ -1579,6 +1732,7 @@ async function importGpx(file) {
     return;
   }
   savePlan();
+  autoFit = false;
   if (mode !== "plan") setMode("plan");
   showPending(null); showMarkers(); renderPlan(); renderRideInfo();
   if (plan.rough) { showRoute(); showRough(true); } else { showRough(); showRoute(true); }
@@ -1629,7 +1783,39 @@ function legendHTML(r, keyOf, info) {
     `<span><i class="dotc" style="background:${info(k).color}"></i>${esc(info(k).name)} ${Math.round(m / L * 100)} %</span>`).join("") + "</div>";
 }
 
-/** Höhenprofil als SVG; `pos` markiert die eigene Position (Meter ab Start). */
+/** Steigungsstufen fürs Höhenprofil (bergauf in Fahrtrichtung). */
+const STEEP = [
+  { min: 4, color: "#f5c518", name: "4–7 %" },
+  { min: 7, color: "#e8482f", name: "7–10 %" },
+  { min: 10, color: "#a3239e", name: "über 10 %" },
+];
+
+/**
+ * Steile Stücke der Route: [{ from, to, level }] (Meter ab Start, level = Index in STEEP).
+ * Die Route wird in gleich lange Stücke (mindestens 250 m) geteilt; je Stück zählt die
+ * mittlere Steigung, damit Ausreißer der Höhendaten kein Streifenmuster ergeben.
+ */
+function steepRanges(r) {
+  const L = routeLength(r), out = [];
+  if (!r.points.some((p) => p.ele !== null && p.ele !== undefined) || L < 250) return out;
+  const bin = Math.max(250, L / 300), n = Math.max(1, Math.round(L / bin)), step = L / n;
+  let prevEle = pointAtDist(r, 0).ele;
+  for (let i = 0; i < n; i++) {
+    const from = i * step, to = (i + 1) * step, ele = pointAtDist(r, to).ele;
+    if (ele === null || ele === undefined || prevEle === null || prevEle === undefined) { prevEle = ele; continue; }
+    const g = (ele - prevEle) / step * 100;
+    prevEle = ele;
+    let level = -1;
+    STEEP.forEach((st, k) => { if (g >= st.min) level = k; });
+    if (level < 0) continue;
+    const last = out[out.length - 1];
+    if (last && last.level === level && from - last.to < 1) last.to = to;
+    else out.push({ from, to, level });
+  }
+  return out;
+}
+
+/** Höhenprofil als SVG; `pos` markiert die eigene Position (Meter ab Start). Steile Stücke farbig. */
 function profileHTML(r, pos, height) {
   const pts = r.points.filter((p) => p.ele !== null);
   if (pts.length < 2) return "";
@@ -1640,14 +1826,26 @@ function profileHTML(r, pos, height) {
   const X = (d) => (d / L * W).toFixed(1), Y = (e) => (H - (e - floor) / (hi - floor) * H).toFixed(1);
   const line = s.map((p, i) => (i ? "L" : "M") + X(p.dist) + "," + Y(p.ele)).join("");
   const marker = pos == null ? "" : `<line x1="${X(pos)}" x2="${X(pos)}" y1="0" y2="${H}" stroke="#fff" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
+  // Steile Stücke als farbige Flächen unter der Linie.
+  const steep = steepRanges(r), allPts = r.points.filter((p) => p.ele !== null && p.ele !== undefined);
+  const eleAt = (d) => { const q = pointAtDist(r, d); return q.ele ?? allPts[0].ele; };
+  const steepPaths = steep.map((q) => {
+    const inner = s.filter((p) => p.dist > q.from && p.dist < q.to);
+    const line = [[q.from, eleAt(q.from)], ...inner.map((p) => [p.dist, p.ele]), [q.to, eleAt(q.to)]];
+    return `<path d="M${X(q.from)},${H}` + line.map(([d, e]) => `L${X(d)},${Y(e)}`).join("")
+      + `L${X(q.to)},${H}Z" fill="${STEEP[q.level].color}" fill-opacity=".85"/>`;
+  }).join("");
+  const used = [...new Set(steep.map((q) => q.level))].sort();
+  const legend = used.length && H >= 80 ? '<div class="steepLegend">Steigung: ' + used.map((k) =>
+    `<span><i style="background:${STEEP[k].color}"></i>${STEEP[k].name}</span>`).join("") + "</div>" : "";
   return `<div class="profile"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">
       <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a1f" stop-opacity=".7"/><stop offset="1" stop-color="#ff8a1f" stop-opacity=".12"/></linearGradient></defs>
-      <path d="${line}L${W},${H}L0,${H}Z" fill="url(#g)"/>
+      <path d="${line}L${W},${H}L0,${H}Z" fill="url(#g)"/>${steepPaths}
       <path d="${line}" fill="none" stroke="#ff8a1f" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${marker}</svg>
     <div class="hcur" hidden></div>
     <span class="lbl" style="left:2px;top:0">${Math.round(hi)} m</span>
     <span class="lbl" style="left:2px;bottom:0">${Math.round(lo)} m</span>
-    <span class="lbl" style="right:2px;bottom:0">${fmtKm(L)}</span></div>`;
+    <span class="lbl" style="right:2px;bottom:0">${fmtKm(L)}</span></div>${legend}`;
 }
 
 // --- Zeiger: Höhenprofil/Balken ↔ Punkt auf der Karte ---
@@ -1679,12 +1877,36 @@ function showHover(d) {
     fmtKm(d) + (q.ele !== null && q.ele !== undefined ? ` · ${Math.round(q.ele)} m` : "");
   hoverMarker.setLngLat([q.lon, q.lat]).addTo(map);
   $$("#summary .hcur").forEach((c) => { c.hidden = false; c.style.left = (d / L * 100).toFixed(2) + "%"; });
+  // Werte an dieser Stelle: Strecke, Höhe, Steigung, Untergrund, Verkehr.
+  const info = $("summary").querySelector(".probeInfo");
+  if (info) {
+    const g = gradeAt(r, d), seg = segmentAt(r, d), parts = [`<span>📍 ${fmtKm(d)}</span>`];
+    if (q.ele !== null && q.ele !== undefined) parts.push(`<span>⛰ ${Math.round(q.ele)} m</span>`);
+    if (g !== null) parts.push(`<span>${g > 0.5 ? "↗" : g < -0.5 ? "↘" : "→"} ${fmt1(Math.abs(g))} %</span>`);
+    if (seg) {
+      const sf = SURFACES[seg.surface] || SURFACES.unknown, tl = TRAFFIC[trafficLevel(seg.traffic)];
+      parts.push(`<span><i class="dotc" style="background:${sf.color}"></i>${esc(sf.name)}</span>`);
+      if (seg.traffic !== undefined && seg.traffic !== null)
+        parts.push(`<span><i class="dotc" style="background:${tl.color}"></i>🚗 ${fmtCars(seg.traffic)}</span>`);
+    }
+    info.innerHTML = parts.join("");
+    info.hidden = false;
+  }
+}
+
+/** Steigung in Prozent um die Stelle `d` (über etwa 100 m gemittelt); `null` ohne Höhen. */
+function gradeAt(r, d) {
+  const L = routeLength(r), a = Math.max(0, d - 50), b = Math.min(L, d + 50);
+  if (b - a < 20) return null;
+  const ea = pointAtDist(r, a).ele, eb = pointAtDist(r, b).ele;
+  return ea === null || eb === null || ea === undefined || eb === undefined ? null : (eb - ea) / (b - a) * 100;
 }
 
 function hideHover() {
   hover = null;
   if (hoverMarker) hoverMarker.remove();
   $$("#summary .hcur").forEach((c) => (c.hidden = true));
+  $$("#summary .probeInfo").forEach((c) => (c.hidden = true));
 }
 
 // Finger (oder Maus) auf bzw. über Höhenprofil und Belag-/Verkehrsbalken.
@@ -1770,7 +1992,8 @@ function renderPlan() {
   let html = "";
   if (calculating) {
     const sec = progress && progress.m > 1 ? `Abschnitt ${progress.k} von ${progress.m}` : "";
-    html += progress && progress.n ? `<div>⏳ ${sec ? sec + ", " : "Lange Strecke: "}Teilstück ${progress.i} von ${progress.n} wird berechnet …</div>`
+    html += progress && progress.patch ? "<div>⏳ Nur der Teil am Zwischenhalt wird neu berechnet …</div>"
+      : progress && progress.n ? `<div>⏳ ${sec ? sec + ", " : "Lange Strecke: "}Teilstück ${progress.i} von ${progress.n} wird berechnet …</div>`
       : progress && progress.m > 1 ? `<div>⏳ ${sec} wird berechnet …</div>`
       : progress ? "<div>⏳ Lange Strecke: Weg über Land wird gesucht …</div>"
       : "<div>⏳ Route wird berechnet …</div>";
@@ -1785,7 +2008,8 @@ function renderPlan() {
         <div class="stat"><b>${fmtDur(r.duration)}</b><small>Fahrzeit</small></div>
         <button id="details" class="link">${summaryOpen ? "Weniger ▴" : "Details ▾"}</button></div>
       ${r.imported ? `<div style="font-size:13px;opacity:.85">📄 Aus GPX: ${esc(r.imported)} · Belag und Verkehr unbekannt, Fahrzeit grob (18 km/h)</div>`
-        : `<div class="traffic" style="color:${lvl.color}">🚗 ${esc(lvl.name[0].toUpperCase() + lvl.name.slice(1))} · ≈ ${fmtCars(cars)}<small>grobe Schätzung</small></div>`}`;
+        : `<div class="traffic" style="color:${lvl.color}">🚗 ${esc(lvl.name[0].toUpperCase() + lvl.name.slice(1))} · ≈ ${fmtCars(cars)}<small>grobe Schätzung</small></div>`}
+      <div class="probeInfo" hidden></div>`;
     if (summaryOpen) {
       html += profileHTML(r, null, 90) + (r.segments.length ? `
         ${barHTML(r, surfaceColor)}${legendHTML(r, (s) => s.surface, (k) => SURFACES[k])}
@@ -1907,7 +2131,7 @@ function setMode(m) {
 $$("#modeSwitch button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
 $("recenter").addEventListener("click", () => setFollowing(true));
 $("showTour").addEventListener("click", () => {
-  if (plan.route && !plan.rough) fitRoute();
+  if (plan.route && !plan.rough) fitPoints(plan.route.points.map((q) => [q.lon, q.lat]), 17);
   else if (planPoints().length > 1) fitPoints(planPoints().map((q) => [q.lon, q.lat]), 13);
 });
 

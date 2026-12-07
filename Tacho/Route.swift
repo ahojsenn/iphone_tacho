@@ -436,14 +436,26 @@ enum BRouter {
 
     /// Teilstücke zu einer Route zusammensetzen. Stichfahrten an den Zwischenpunkten
     /// (hin und auf demselben Weg zurück, z. B. in ein Sackgassental) werden herausgeschnitten.
+    /// Wie weit (Meter) vor bzw. nach einem Übergang eine Stichfahrt herausgeschnitten werden darf.
+    struct SpikeLimit {
+        var back = 150_000.0
+        var fwd = 150_000.0
+    }
+
     static func join(_ legs: [Route], profile: RouteProfile, cutSpikes: Bool = true) -> Route {
+        join(legs, profile: profile, limits: legs.map { _ in cutSpikes ? SpikeLimit() : nil })
+    }
+
+    /// Teilstücke verbinden; `limits[i]`: Stichfahrt am Übergang vor Teilstück `i` (nil = nicht schneiden).
+    static func join(_ legs: [Route], profile: RouteProfile, limits: [SpikeLimit?]) -> Route {
         var points: [Route.Point] = [], segments: [Route.Segment] = []
         var rawLength = 0.0, rawDuration = 0.0
         for (li, leg) in legs.enumerated() {
             rawLength += leg.length
             rawDuration += leg.duration
             var skip = 0
-            if li > 0, cutSpikes, let cut = spike(points, leg.points) {
+            if li > 0, li < limits.count, let limit = limits[li],
+               let cut = spike(points, leg.points, back: limit.back, fwd: limit.fwd) {
                 points.removeSubrange((cut.a + 1)...)
                 let end = points[cut.a].dist
                 while let last = segments.last, last.from >= end { segments.removeLast() }
@@ -477,16 +489,16 @@ enum BRouter {
 
     /// Stichfahrt am Übergang: Punkt `a` am Ende des Bisherigen und `b` am Anfang des neuen Teilstücks
     /// an derselben Stelle (≈ 50 m); gewählt wird das Paar, das am meisten Hin-und-zurück entfernt.
-    private static func spike(_ prev: [Route.Point], _ next: [Route.Point]) -> (a: Int, b: Int)? {
+    private static func spike(_ prev: [Route.Point], _ next: [Route.Point],
+                              back: Double = 150_000, fwd: Double = 150_000) -> (a: Int, b: Int)? {
         guard prev.count > 1, next.count > 1, let endDist = prev.last?.dist else { return nil }
-        let window = 150_000.0
         struct Cell: Hashable { let x: Int, y: Int }
         func cell(_ q: Route.Point) -> Cell { Cell(x: Int((q.lat * 2000).rounded()), y: Int((q.lon * 1300).rounded())) }
         var seen: [Cell: Int] = [:]
         var i = prev.count - 1
-        while i >= 0 && endDist - prev[i].dist <= window { seen[cell(prev[i])] = i; i -= 1 }   // früheste gewinnt
+        while i >= 0 && endDist - prev[i].dist <= back { seen[cell(prev[i])] = i; i -= 1 }   // früheste gewinnt
         var best: (a: Int, b: Int, removed: Double)?
-        for j in 1..<next.count where next[j].dist <= window {
+        for j in 1..<next.count where next[j].dist - next[0].dist <= fwd {
             guard let a = seen[cell(next[j])] else { continue }
             let d = CLLocation(latitude: prev[a].lat, longitude: prev[a].lon)
                 .distance(from: CLLocation(latitude: next[j].lat, longitude: next[j].lon))
@@ -619,5 +631,75 @@ extension Route {
         var ele: Double? = a.ele ?? b.ele
         if let ea = a.ele, let eb = b.ele { ele = ea + (eb - ea) * t }
         return (CLLocationCoordinate2D(latitude: a.lat + (b.lat - a.lat) * t, longitude: a.lon + (b.lon - a.lon) * t), ele)
+    }
+}
+
+extension Route {
+    /// Abschnitt (Belag, Verkehr) bei `d` Metern ab Start.
+    func segment(atDistance d: Double) -> Segment? {
+        segments.first { d >= $0.from && d <= $0.to }
+    }
+
+    /// Steigung in Prozent um die Stelle `d` (über etwa 100 m gemittelt); `nil` ohne Höhen.
+    func grade(atDistance d: Double) -> Double? {
+        let a = max(0, d - 50), b = min(length, d + 50)
+        guard b - a >= 20, let ea = point(atDistance: a)?.ele, let eb = point(atDistance: b)?.ele else { return nil }
+        return (eb - ea) / (b - a) * 100
+    }
+}
+
+extension Route {
+    /// Stück zwischen zwei Punkt-Indizes, Strecken ab 0, Abschnitte zugeschnitten.
+    func slice(_ i0: Int, _ i1: Int) -> Route {
+        let d0 = points[i0].dist, d1 = points[i1].dist, a0 = points[i0].ascent
+        let pts = points[i0...i1].map { Point(lat: $0.lat, lon: $0.lon, ele: $0.ele, dist: $0.dist - d0, ascent: $0.ascent - a0) }
+        let segs = segments.filter { $0.to > d0 && $0.from < d1 }
+            .map { Segment(from: max($0.from, d0) - d0, to: min($0.to, d1) - d0, surface: $0.surface, traffic: $0.traffic) }
+        return Route(profile: profile, points: pts, segments: segs, duration: duration * (d1 - d0) / max(length, 1))
+    }
+
+    /// Index des Routenpunkts, der `c` am nächsten liegt (zwischen i0 und i1).
+    func nearestIndex(to c: CLLocationCoordinate2D, in range: ClosedRange<Int>) -> Int {
+        let k = cos(c.latitude * .pi / 180)
+        var best = Double.infinity, bi = range.lowerBound
+        for i in range {
+            let dx = (points[i].lon - c.longitude) * k, dy = points[i].lat - c.latitude
+            let d = dx * dx + dy * dy
+            if d < best { best = d; bi = i }
+        }
+        return bi
+    }
+}
+
+/// Steigungsstufen fürs Höhenprofil (bergauf in Fahrtrichtung).
+enum SteepLevel: Int, CaseIterable {
+    case moderate, steep, verySteep
+    var minPercent: Double { [4, 7, 10][rawValue] }
+    var name: String { ["4–7 %", "7–10 %", "über 10 %"][rawValue] }
+}
+
+extension Route {
+    /// Steile Stücke: die Route in gleich lange Stücke (mindestens 250 m) geteilt, je Stück die mittlere
+    /// Steigung, damit Ausreißer der Höhendaten kein Streifenmuster ergeben.
+    func steepRanges() -> [(from: Double, to: Double, level: SteepLevel)] {
+        let L = length
+        guard L >= 250, points.contains(where: { $0.ele != nil }) else { return [] }
+        let n = max(1, Int((L / max(250, L / 300)).rounded())), step = L / Double(n)
+        var out: [(from: Double, to: Double, level: SteepLevel)] = []
+        var prevEle = point(atDistance: 0)?.ele
+        for i in 0..<n {
+            let from = Double(i) * step, to = Double(i + 1) * step
+            let ele = point(atDistance: to)?.ele
+            defer { prevEle = ele }
+            guard let e1 = prevEle, let e2 = ele else { continue }
+            let g = (e2 - e1) / step * 100
+            guard let level = SteepLevel.allCases.last(where: { g >= $0.minPercent }) else { continue }
+            if let last = out.last, last.level == level, from - last.to < 1 {
+                out[out.count - 1].to = to
+            } else {
+                out.append((from, to, level))
+            }
+        }
+        return out
     }
 }
