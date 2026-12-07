@@ -202,6 +202,8 @@ struct Route: Codable, Identifiable {
     var legs: Int? = nil
     /// Anzahl der Abschnitte zwischen selbst gesetzten Zwischenhalten; `nil` = einer.
     var sections: Int? = nil
+    /// Aus einer GPX-Datei geladen (Name); dann ohne Belag und Verkehr.
+    var importedName: String? = nil
 
     var length: Double { points.last?.dist ?? 0 }
     var ascent: Double { points.last?.ascent ?? 0 }
@@ -599,5 +601,23 @@ enum BRouter {
         if elevation > anchor + threshold { return (ascent + elevation - anchor, elevation) }
         if elevation < anchor - threshold { return (ascent, elevation) }
         return (ascent, anchor)
+    }
+}
+
+extension Route {
+    /// Punkt der Route bei `d` Metern ab Start (zwischen zwei Routenpunkten eingepasst), mit Höhe.
+    func point(atDistance d: Double) -> (coordinate: CLLocationCoordinate2D, ele: Double?)? {
+        guard let first = points.first else { return nil }
+        guard points.count > 1 else { return (first.coordinate, first.ele) }
+        var lo = 0, hi = points.count - 1
+        while hi - lo > 1 {
+            let m = (lo + hi) / 2
+            if points[m].dist < d { lo = m } else { hi = m }
+        }
+        let a = points[lo], b = points[hi]
+        let t = b.dist > a.dist ? min(1, max(0, (d - a.dist) / (b.dist - a.dist))) : 0
+        var ele: Double? = a.ele ?? b.ele
+        if let ea = a.ele, let eb = b.ele { ele = ea + (eb - ea) * t }
+        return (CLLocationCoordinate2D(latitude: a.lat + (b.lat - a.lat) * t, longitude: a.lon + (b.lon - a.lon) * t), ele)
     }
 }

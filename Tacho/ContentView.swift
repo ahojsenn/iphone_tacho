@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import UniformTypeIdentifiers
 
 /// Hauptansicht: Karte im Hintergrund. Fahren: Tacho oben links, Track-Knöpfe oben rechts,
 /// Höhe und Route unten. Planen: Start/Ziel oben, Routen-Übersicht unten.
@@ -15,6 +16,7 @@ struct ContentView: View {
     @State private var focus: FocusRequest?
     /// Angetippter Zwischenhalt (Menü zum Löschen).
     @State private var selectedVia: Int?
+    @State private var importingGPX = false
 
     /// Karte in Fahrtrichtung drehen (sonst Norden oben). Bleibt über App-Starts erhalten.
     @AppStorage("headsUp") private var headsUp = false
@@ -59,6 +61,8 @@ struct ContentView: View {
                            onSelectVia: { selectedVia = $0 },
                            onSelectProfile: { planner.profile = $0 },
                            stageEnds: planner.rough ? [] : (planner.route?.stages(km: planner.stageKm) ?? []).dropLast().map(\.to.coordinate),
+                           probe: mode == .plan && !planner.rough ? planner.probe : nil,
+                           onProbe: mode == .plan && !planner.rough ? { planner.probe = $0 } : nil,
                            focus: focus,
                            fitRoute: mode == .plan,
                            onLongPress: mode == .plan ? { pendingPoint = PendingPoint(coordinate: $0) } : nil)
@@ -84,7 +88,9 @@ struct ContentView: View {
                         }
                     } else {
                         HStack(alignment: .top) {
-                            PlanPanel(currentLocation: speedModel.location?.coordinate) { searchRole = $0 }
+                            PlanPanel(currentLocation: here,
+                                      onImportGPX: { importingGPX = true },
+                                      onExportGPX: exportPlanGPX) { searchRole = $0 }
                             Spacer(minLength: 8)
                             styleMenu
                         }
@@ -104,7 +110,15 @@ struct ContentView: View {
                             }
                         }
                         Spacer(minLength: 8)
-                        if !following {
+                        if mode == .plan {
+                            // Planen: die ganze geplante Tour ins Bild holen.
+                            if planner.route != nil || planner.points(currentLocation: here).count > 1 {
+                                Button(action: focusOnTour) {
+                                    Label("Tour zeigen", systemImage: "map")
+                                }
+                                .buttonStyle(OverlayButtonStyle())
+                            }
+                        } else if !following {
                             Button {
                                 following = true
                             } label: {
@@ -147,6 +161,10 @@ struct ContentView: View {
         // Grobplanung beginnt: alle Punkte ins Bild.
         .onChange(of: planner.rough) { if planner.rough { focusOnPoints() } }
         .onChange(of: planner.profile) { recalculate() }
+        .fileImporter(isPresented: $importingGPX,
+                      allowedContentTypes: [UTType(filenameExtension: "gpx") ?? .xml, .xml, .data]) { result in
+            importGPX(result)
+        }
         .sheet(item: $shareItem) { item in
             ActivityView(items: [item.url])
         }
@@ -190,7 +208,7 @@ struct ContentView: View {
         } message: {
             Text("Vorher ggf. als GPX sichern.")
         }
-        .alert("GPX konnte nicht gespeichert werden", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+        .alert("GPX", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
             Button("OK") { exportError = nil }
         } message: {
             Text(exportError ?? "")
@@ -202,6 +220,39 @@ struct ContentView: View {
     }
 
     private var here: CLLocationCoordinate2D? { speedModel.location?.coordinate }
+
+    private func importGPX(_ result: Result<URL, Error>) {
+        do {
+            let url = try result.get()
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let g = try GPXFile.parse(try Data(contentsOf: url))
+            try planner.importGPX(g, fileName: url.deletingPathExtension().lastPathComponent)
+            if planner.rough { focusOnPoints() }
+            else if let r = planner.route {
+                focus = FocusRequest(id: (focus?.id ?? 0) + 1, coordinates: r.points.map(\.coordinate))
+            }
+        } catch {
+            exportError = error.localizedDescription
+        }
+    }
+
+    private func exportPlanGPX() {
+        do {
+            shareItem = ShareItem(url: try planner.exportGPX(currentLocation: here))
+        } catch {
+            exportError = error.localizedDescription
+        }
+    }
+
+    /// Geplante Route (bzw. in der Grobplanung die Punkte) ins Bild holen.
+    private func focusOnTour() {
+        if !planner.rough, let r = planner.route {
+            focus = FocusRequest(id: (focus?.id ?? 0) + 1, coordinates: r.points.map(\.coordinate))
+        } else {
+            focusOnPoints()
+        }
+    }
 
     /// Start, Zwischenhalte und Ziel ins Bild holen.
     private func focusOnPoints() {

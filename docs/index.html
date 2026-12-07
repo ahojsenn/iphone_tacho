@@ -74,7 +74,10 @@
   .field span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .field.placeholder span { opacity:.6; }
   .field i { font-style:normal; width:18px; text-align:center; }
-  #planButtons { display:flex; gap:8px; align-items:center; }
+  #planButtons { display:flex; gap:6px; align-items:center; min-width:0; }
+  #planButtons .btn { padding-left:10px; padding-right:10px; white-space:nowrap; }
+  #profileBtn { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  #clearPlan { padding-left:2px; padding-right:2px; white-space:nowrap; }
   #planButtons .spacer { flex:1; }
   .link { background:none; border:0; padding:6px 4px; font-size:14px; font-weight:600; }
   .link.danger { color:#ff8f86; }
@@ -124,6 +127,15 @@
   .profile { position:relative; }
   .profile svg { display:block; width:100%; }
   .profile .lbl { position:absolute; font-size:10px; opacity:.75; }
+  /* Zeiger über Höhenprofil und Balken: zeigt den Punkt auf der Karte */
+  #summary .profile, #summary .bar { cursor:crosshair; touch-action:pan-y; }
+  .hcur { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:#fff;
+          box-shadow:0 0 0 1px rgba(0,0,0,.45); pointer-events:none; }
+  .hoverMark { pointer-events:none; display:flex; flex-direction:column; align-items:center; }
+  .hoverMark i { width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid #ff8a1f;
+                 box-shadow:0 1px 4px rgba(0,0,0,.5); }
+  .hoverMark span { margin-top:4px; padding:2px 6px; border-radius:6px; background:rgba(0,0,0,.75); color:#fff;
+                    font:600 12px system-ui, sans-serif; white-space:nowrap; }
   #rideGo { border:0; border-radius:12px; padding:11px; font-size:17px; font-weight:700; background:var(--orange); color:#0b1522; }
   .compare { display:flex; flex-direction:column; gap:3px; font-size:12px; font-variant-numeric:tabular-nums; }
   .compare button:disabled { opacity:.75; }
@@ -188,6 +200,7 @@
 </style>
 </head>
 <body>
+<input type="file" id="gpxFile" hidden>
   <div id="map"></div>
 
   <!-- Fahren: oben -->
@@ -224,6 +237,7 @@
       <div id="planButtons">
         <button id="profileBtn" class="btn">🚲 <span id="profileName">Trekking</span> <span id="profileDot" class="dotc" hidden></span></button>
         <button id="swap" class="btn" title="Start und Ziel tauschen">⇅</button>
+        <button id="gpxPlan" class="btn" title="GPX laden oder speichern">GPX</button>
         <span class="spacer"></span>
         <button id="clearPlan" class="link danger">Löschen</button>
       </div>
@@ -238,6 +252,7 @@
       <div id="summary" class="panel" hidden></div>
       <span></span>
       <button id="recenter" class="btn" hidden>➤ Zur Position</button>
+      <button id="showTour" class="btn" hidden>🗺 Tour zeigen</button>
     </div>
     <div id="modeSwitch">
       <button data-mode="ride">Fahren</button>
@@ -403,6 +418,26 @@ map.on("load", () => {
     savePlan();
     calculate();
   });
+  // Route berühren (Tipp) bzw. mit der Maus überfahren: Stelle im Höhenprofil zeigen.
+  // Nur Anzeige: Zwischenhalte setzt der Tipp nur in der Grobplanung.
+  const routeDistAt = (e, px) => {
+    if (mode !== "plan" || plan.rough || !plan.route) return null;
+    const near = locate(plan.route, { lat: e.lngLat.lat, lon: e.lngLat.lng });
+    const p = plan.route.points[near.index], sp = map.project([p.lon, p.lat]);
+    return Math.hypot(sp.x - e.point.x, sp.y - e.point.y) < px ? near.dist : null;
+  };
+  let mouseProbe = false;
+  map.on("mousemove", (e) => {
+    if (e.originalEvent.buttons) return;
+    const d = routeDistAt(e, 18);
+    if (d !== null) { mouseProbe = true; showHover(d); } else if (mouseProbe) { mouseProbe = false; hideHover(); }
+  });
+  map.on("click", (e) => {
+    if (map.queryRenderedFeatures(e.point, { layers: ["alts-hit"] }).length) return;
+    const d = routeDistAt(e, 24);
+    if (d !== null) showHover(d); else if (mode === "plan" && !plan.rough) hideHover();
+  });
+  map.getCanvas().addEventListener("mouseleave", () => { if (mouseProbe) { mouseProbe = false; hideHover(); } });
   map.on("mouseenter", "alts-hit", () => (map.getCanvas().style.cursor = "pointer"));
   map.on("mouseleave", "alts-hit", () => (map.getCanvas().style.cursor = ""));
 });
@@ -616,11 +651,15 @@ function toGpx() {
   return out + "</trkseg>\n</trk>\n</gpx>\n";
 }
 
-$("gpx").addEventListener("click", async () => {
+$("gpx").addEventListener("click", () => {
   if (track.length < 2) return;
   const d = new Date(track[0][2]), two = (n) => String(n).padStart(2, "0");
-  const name = `tacho-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.gpx`;
-  const file = new File([toGpx()], name, { type: "application/gpx+xml" });
+  saveGpx(`tacho-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.gpx`, toGpx());
+});
+
+/** GPX-Datei sichern: auf dem iPhone über das Teilen-Menü („In Dateien sichern“), sonst als Download. */
+async function saveGpx(name, text) {
+  const file = new File([text], name, { type: "application/gpx+xml" });
   // Auf dem iPhone: Teilen-Menü (z. B. „In Dateien sichern“); sonst normaler Download.
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; }
@@ -631,7 +670,7 @@ $("gpx").addEventListener("click", async () => {
   a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-});
+}
 
 $("rec").addEventListener("click", () => {
   recording = !recording;
@@ -1083,18 +1122,32 @@ function prepareComparisons(from, to) {
  * An selbst gesetzten Zwischenhalten wird nichts herausgeschnitten.
  */
 async function fetchPlanRoute(from, profile, onProgress, guide) {
-  if (!plan.vias.length) return fetchRoute(from, plan.dest, profile, onProgress, guide);
-  const pts = [from, ...plan.vias, plan.dest], parts = [];
-  for (let k = 1; k < pts.length; k++) {
-    if (onProgress) onProgress(0, 0, k, pts.length - 1);
-    parts.push(await fetchRoute(pts[k - 1], pts[k], profile,
-      onProgress ? (i, n) => onProgress(i, n, k, pts.length - 1) : null));
+  const pts = [from, ...plan.vias, plan.dest], parts = [], m = pts.length - 1;
+  for (let k = 1; k <= m; k++) {
+    // Abschnitte, die sich nicht geändert haben, kommen aus dem Speicher:
+    // Neuer oder gelöschter Zwischenhalt → nur die Abschnitte daneben werden neu berechnet.
+    const key = sectionKey(pts[k - 1], pts[k], profile);
+    let part = sectionCache.get(key);
+    if (part) { sectionCache.delete(key); }
+    else {
+      if (onProgress && m > 1) onProgress(0, 0, k, m);
+      part = await fetchRoute(pts[k - 1], pts[k], profile,
+        onProgress ? (i, n) => onProgress(i, n, k, m) : null, m === 1 ? guide : undefined);
+    }
+    sectionCache.set(key, part);
+    while (sectionCache.size > SECTION_CACHE_MAX) sectionCache.delete(sectionCache.keys().next().value);
+    parts.push(part);
   }
+  if (m === 1) return parts[0];
   const r = joinLegs(parts, profile, false);
   r.legs = parts.reduce((n, q) => n + (q.legs || 1), 0);
   r.sections = parts.length;
   return r;
 }
+
+/** Bereits berechnete Abschnitte (zwischen zwei Punkten, je Profil), zuletzt benutzte zuletzt. */
+const sectionCache = new Map(), SECTION_CACHE_MAX = 60;
+const sectionKey = (a, b, profile) => `${profile}:${a.lat.toFixed(5)},${a.lon.toFixed(5)}>${b.lat.toFixed(5)},${b.lon.toFixed(5)}`;
 
 async function calculate() {
   if (!plan.dest) { renderPlan(); return; }
@@ -1467,11 +1520,105 @@ $("swap").addEventListener("click", () => {
 $("clearPlan").addEventListener("click", clearPlan);
 
 // =====================================================================
+// GPX: Route laden und speichern
+// =====================================================================
+const xmlEsc = (t) => String(t).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
+const fileSafe = (t) => String(t).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 60) || "route";
+
+/** GPX lesen: Trackpunkte (trkpt) und sonst Routen-/Wegpunkte (rtept, wpt). */
+function parseGpx(text) {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  if (doc.querySelector("parsererror")) throw new Error("Die Datei ist kein gültiges GPX.");
+  const num = (el, a) => parseFloat(el.getAttribute(a));
+  const pt = (el) => {
+    const ele = el.getElementsByTagName("ele")[0], nm = el.getElementsByTagName("name")[0];
+    return { lat: num(el, "lat"), lon: num(el, "lon"), ele: ele ? parseFloat(ele.textContent) : null,
+             name: nm ? nm.textContent.trim() : null };
+  };
+  const ok = (q) => isFinite(q.lat) && isFinite(q.lon);
+  const track = [...doc.getElementsByTagName("trkpt")].map(pt).filter(ok);
+  let marks = [...doc.getElementsByTagName("rtept")].map(pt).filter(ok);
+  if (marks.length < 2) marks = [...doc.getElementsByTagName("wpt")].map(pt).filter(ok);
+  const title = doc.querySelector("trk > name, rte > name, metadata > name");
+  return { name: title ? title.textContent.trim() : null, track, marks };
+}
+
+/** Aus einem GPX-Track eine Route machen (Belag und Verkehr sind darin nicht enthalten). */
+function routeFromTrack(trk, name) {
+  const points = [], cl = { ascent: 0, anchor: null };
+  let dist = 0;
+  for (const q of trk) {
+    if (points.length) dist += distance(points[points.length - 1], q);
+    if (q.ele !== null && isFinite(q.ele)) climb(cl, q.ele, 3);
+    points.push({ lat: q.lat, lon: q.lon, ele: isFinite(q.ele) ? q.ele : null, dist, ascent: cl.ascent });
+  }
+  // Fahrzeit grob mit 18 km/h.
+  return { id: Date.now() + Math.random(), profile: plan.profile, points, segments: [], duration: dist / 5, imported: name };
+}
+
+async function importGpx(file) {
+  let g;
+  try { g = parseGpx(await file.text()); }
+  catch (e) { alert(e.message || "Die Datei konnte nicht gelesen werden."); return; }
+  const base = g.name || file.name.replace(/\.gpx$/i, "");
+  calcToken++; compToken++; calculating = false; comparing = false; planError = null; progress = null;
+  if (g.track.length >= 2) {
+    // Track: direkt als Route, ohne Neuberechnung.
+    const r = routeFromTrack(g.track, base), a = g.track[0], z = g.track[g.track.length - 1];
+    Object.assign(plan, { start: { name: `Start (${base})`, lat: a.lat, lon: a.lon },
+                          dest: { name: `Ziel (${base})`, lat: z.lat, lon: z.lon }, vias: [], rough: false, route: r });
+    compKey = null; prepareComparisons(plan.start, plan.dest);
+    comparisons[plan.profile] = r;
+  } else if (g.marks.length >= 2) {
+    // Nur Punkte: als Grobplanung (Start, Zwischenhalte, Ziel).
+    const m = g.marks.map((q, i) => ({ name: q.name || (i ? `Punkt ${i + 1}` : "Start"), lat: q.lat, lon: q.lon }));
+    Object.assign(plan, { start: m[0], dest: m[m.length - 1], vias: m.slice(1, -1), rough: true, route: null });
+    compKey = null; comparisons = {};
+  } else {
+    alert("In der Datei sind keine Track- oder Routenpunkte.");
+    return;
+  }
+  savePlan();
+  if (mode !== "plan") setMode("plan");
+  showPending(null); showMarkers(); renderPlan(); renderRideInfo();
+  if (plan.rough) { showRoute(); showRough(true); } else { showRough(); showRoute(true); }
+}
+
+/** Geplante Route als GPX-Track (mit Höhen); in der Grobplanung die Punkte als GPX-Route. */
+function planGpx() {
+  const head = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Tacho" xmlns="http://www.topografix.com/GPX/1/1">\n';
+  const pts = planPoints(), title = pts.length ? `${pts[0].name} – ${pts[pts.length - 1].name}` : "Route";
+  if (plan.rough || !plan.route) {
+    return head + `<rte><name>${xmlEsc(title)}</name>\n`
+      + pts.map((q) => `<rtept lat="${q.lat.toFixed(6)}" lon="${q.lon.toFixed(6)}"><name>${xmlEsc(q.name)}</name></rtept>\n`).join("")
+      + "</rte>\n</gpx>\n";
+  }
+  return head + `<trk><name>${xmlEsc(title)}</name><trkseg>\n`
+    + plan.route.points.map((q) => `<trkpt lat="${q.lat.toFixed(6)}" lon="${q.lon.toFixed(6)}">`
+      + (q.ele !== null ? `<ele>${q.ele.toFixed(1)}</ele>` : "") + "</trkpt>\n").join("")
+    + "</trkseg></trk>\n</gpx>\n";
+}
+
+$("gpxPlan").addEventListener("click", () => {
+  const pts = planPoints(), canSave = plan.route || (plan.rough && pts.length > 1);
+  openMenu($("gpxPlan"), [
+    { label: "📂 GPX laden …", sub: "Track → Route; nur Punkte → Grobplanung", action: () => $("gpxFile").click() },
+    { label: plan.rough ? "💾 Punkte als GPX speichern" : "💾 Route als GPX speichern", disabled: !canSave,
+      action: () => saveGpx(fileSafe(pts.length ? `${pts[0].name}-${pts[pts.length - 1].name}` : "route") + ".gpx", planGpx()) },
+  ]);
+});
+$("gpxFile").addEventListener("change", () => {
+  const f = $("gpxFile").files[0];
+  $("gpxFile").value = "";
+  if (f) importGpx(f);
+});
+
+// =====================================================================
 // Anzeigen: Planen
 // =====================================================================
 function barHTML(r, colorOf) {
   const L = routeLength(r) || 1;
-  return '<div class="bar">' + r.segments.map((s) =>
+  return '<div class="bar"><div class="hcur" hidden></div>' + r.segments.map((s) =>
     `<div style="left:${(s.from / L * 100).toFixed(3)}%;width:${Math.max((s.to - s.from) / L * 100, 0.15).toFixed(3)}%;background:${colorOf(s)}"></div>`).join("") + "</div>";
 }
 
@@ -1497,10 +1644,60 @@ function profileHTML(r, pos, height) {
       <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a1f" stop-opacity=".7"/><stop offset="1" stop-color="#ff8a1f" stop-opacity=".12"/></linearGradient></defs>
       <path d="${line}L${W},${H}L0,${H}Z" fill="url(#g)"/>
       <path d="${line}" fill="none" stroke="#ff8a1f" stroke-width="1.5" vector-effect="non-scaling-stroke"/>${marker}</svg>
+    <div class="hcur" hidden></div>
     <span class="lbl" style="left:2px;top:0">${Math.round(hi)} m</span>
     <span class="lbl" style="left:2px;bottom:0">${Math.round(lo)} m</span>
     <span class="lbl" style="right:2px;bottom:0">${fmtKm(L)}</span></div>`;
 }
+
+// --- Zeiger: Höhenprofil/Balken ↔ Punkt auf der Karte ---
+let hoverMarker = null, hover = null;   // hover: { id, dist } der markierten Stelle
+
+/** Punkt der Route bei `d` Metern ab Start (zwischen zwei Routenpunkten eingepasst). */
+function pointAtDist(r, d) {
+  const pts = r.points;
+  let lo = 0, hi = pts.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m].dist < d) lo = m; else hi = m; }
+  const a = pts[lo], b = pts[hi], t = b.dist > a.dist ? Math.min(1, Math.max(0, (d - a.dist) / (b.dist - a.dist))) : 0;
+  const ele = a.ele !== null && b.ele !== null ? a.ele + (b.ele - a.ele) * t : (a.ele ?? b.ele);
+  return { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t, ele, dist: d };
+}
+
+/** Stelle `d` (Meter ab Start) markieren: Punkt mit km/Höhe auf der Karte, Linie in Profil und Balken. */
+function showHover(d) {
+  const r = plan.route;
+  if (d == null || !r || plan.rough || mode !== "plan") { hideHover(); return; }
+  const q = pointAtDist(r, d), L = routeLength(r) || 1;
+  hover = { id: r.id, dist: d };
+  if (!hoverMarker) {
+    const el = document.createElement("div");
+    el.className = "hoverMark";
+    el.innerHTML = "<i></i><span></span>";
+    hoverMarker = new maplibregl.Marker({ element: el, anchor: "top", offset: [0, -10] });
+  }
+  hoverMarker.getElement().querySelector("span").textContent =
+    fmtKm(d) + (q.ele !== null && q.ele !== undefined ? ` · ${Math.round(q.ele)} m` : "");
+  hoverMarker.setLngLat([q.lon, q.lat]).addTo(map);
+  $$("#summary .hcur").forEach((c) => { c.hidden = false; c.style.left = (d / L * 100).toFixed(2) + "%"; });
+}
+
+function hideHover() {
+  hover = null;
+  if (hoverMarker) hoverMarker.remove();
+  $$("#summary .hcur").forEach((c) => (c.hidden = true));
+}
+
+// Finger (oder Maus) auf bzw. über Höhenprofil und Belag-/Verkehrsbalken.
+// Mit dem Finger bleibt die Stelle nach dem Loslassen stehen; mit der Maus nur beim Überfahren.
+function probeFromSummary(e) {
+  const el = e.target.closest(".profile, .bar");
+  if (!el || !plan.route) { if (e.pointerType === "mouse") hideHover(); return; }
+  const b = el.getBoundingClientRect();
+  showHover(Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * routeLength(plan.route));
+}
+$("summary").addEventListener("pointerdown", probeFromSummary);
+$("summary").addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || e.buttons) probeFromSummary(e); });
+$("summary").addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hideHover(); });
 
 /** Kurzform einer Fehlermeldung für Listen. */
 function shortError(msg) {
@@ -1552,13 +1749,15 @@ function renderRough(sum) {
 }
 
 function renderPlan() {
+  // Planen: statt „Zur Position“ die ganze geplante Tour ins Bild holen.
+  $("showTour").hidden = mode !== "plan" || (!plan.route && planPoints().length < 2);
   // Eingabefelder
   $("startField").querySelector("span").textContent = plan.start ? plan.start.name : "Meine Position";
   $("destField").querySelector("span").textContent = plan.dest ? plan.dest.name : "Ziel suchen …";
   $("destField").classList.toggle("placeholder", !plan.dest);
   $("profileName").textContent = profileName(plan.profile);
   const dot = $("profileDot");
-  dot.hidden = !plan.route;
+  dot.hidden = !plan.route || !!plan.route.imported;
   if (plan.route) dot.style.background = TRAFFIC[trafficLevel(routeCars(plan.route))].color;
   $("swap").disabled = !plan.dest;
   $("clearPlan").hidden = !plan.dest && !plan.start;
@@ -1585,12 +1784,13 @@ function renderPlan() {
         <div class="stat"><b>↑ ${Math.round(routeAscent(r))} m</b><small>bergauf</small></div>
         <div class="stat"><b>${fmtDur(r.duration)}</b><small>Fahrzeit</small></div>
         <button id="details" class="link">${summaryOpen ? "Weniger ▴" : "Details ▾"}</button></div>
-      <div class="traffic" style="color:${lvl.color}">🚗 ${esc(lvl.name[0].toUpperCase() + lvl.name.slice(1))} · ≈ ${fmtCars(cars)}<small>grobe Schätzung</small></div>`;
+      ${r.imported ? `<div style="font-size:13px;opacity:.85">📄 Aus GPX: ${esc(r.imported)} · Belag und Verkehr unbekannt, Fahrzeit grob (18 km/h)</div>`
+        : `<div class="traffic" style="color:${lvl.color}">🚗 ${esc(lvl.name[0].toUpperCase() + lvl.name.slice(1))} · ≈ ${fmtCars(cars)}<small>grobe Schätzung</small></div>`}`;
     if (summaryOpen) {
-      html += `${profileHTML(r, null, 90)}
+      html += profileHTML(r, null, 90) + (r.segments.length ? `
         ${barHTML(r, surfaceColor)}${legendHTML(r, (s) => s.surface, (k) => SURFACES[k])}
-        ${barHTML(r, trafficColor)}${legendHTML(r, (s) => trafficLevel(s.traffic), (k) => TRAFFIC[k])}`;
-    } else {
+        ${barHTML(r, trafficColor)}${legendHTML(r, (s) => trafficLevel(s.traffic), (k) => TRAFFIC[k])}` : "");
+    } else if (r.segments.length) {
       // Eingeklappt: nur die beiden Streifen, ohne Legende.
       html += `${barHTML(r, surfaceColor)}${barHTML(r, trafficColor)}`;
     }
@@ -1645,6 +1845,8 @@ function renderPlan() {
   sum.querySelectorAll("[data-profile]").forEach((b) => b.addEventListener("click", () => {
     plan.profile = b.dataset.profile; savePlan(); calculate();
   }));
+  // Markierte Stelle nach dem Neuzeichnen wieder zeigen, solange es dieselbe Route ist.
+  if (hover && plan.route && hover.id === plan.route.id) showHover(hover.dist); else hideHover();
 }
 
 // =====================================================================
@@ -1679,6 +1881,7 @@ function renderRideInfo() {
 // Modus: Fahren oder Planen
 // =====================================================================
 function setMode(m) {
+  hideHover();
   mode = m;
   store.set("tacho.mode", m);
   $("rideTop").hidden = m !== "ride";
@@ -1703,6 +1906,10 @@ function setMode(m) {
 }
 $$("#modeSwitch button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
 $("recenter").addEventListener("click", () => setFollowing(true));
+$("showTour").addEventListener("click", () => {
+  if (plan.route && !plan.rough) fitRoute();
+  else if (planPoints().length > 1) fitPoints(planPoints().map((q) => [q.lon, q.lat]), 13);
+});
 
 // =====================================================================
 // Bildschirm anlassen

@@ -34,6 +34,9 @@ struct OSMMapView: UIViewRepresentable {
     var onSelectProfile: ((RouteProfile) -> Void)? = nil
     /// Etappenziele (ohne das Ziel selbst), nummeriert ab 1.
     var stageEnds: [CLLocationCoordinate2D] = []
+    /// Markierte Stelle der Route (aus dem Höhenprofil) und Tipp auf die Route.
+    var probe: Double? = nil
+    var onProbe: ((Double?) -> Void)? = nil
     /// Diese Punkte ins Bild holen (z. B. eine angetippte Etappe); neue `id` = neuer Auftrag.
     var focus: FocusRequest? = nil
     /// Beim Planen: neue Routen ganz ins Bild holen.
@@ -101,6 +104,8 @@ struct OSMMapView: UIViewRepresentable {
         c.updateRoute(on: mapView, route: route, fit: fitRoute, insets: fitInsets)
         c.updateWaypoints(on: mapView, start: start, destination: destination)
         c.updateStages(on: mapView, ends: fitRoute ? stageEnds : [])
+        c.onProbe = onProbe
+        c.updateProbe(on: mapView, route: fitRoute ? route : nil, probe: probe)
         c.updateFocus(on: mapView, focus: fitRoute ? focus : nil, insets: fitInsets)
         c.follow(on: mapView, center: following ? center : nil, heading: heading)
     }
@@ -232,6 +237,17 @@ struct OSMMapView: UIViewRepresentable {
                 onSelectProfile(profile)
                 return
             }
+            // Tipp auf die geplante Route: Stelle im Höhenprofil zeigen; daneben: wieder ausblenden.
+            if let onProbe, let route = probeRoute {
+                var best: (Double, CGFloat)?
+                for q in route.points {
+                    let s = mapView.convert(q.coordinate, toPointTo: mapView)
+                    let d = hypot(s.x - p.x, s.y - p.y)
+                    if d < (best?.1 ?? 24) { best = (q.dist, d) }
+                }
+                if let best { onProbe(best.0); return }
+                if probeAnnotation != nil { onProbe(nil) }
+            }
             onTapMap?(mapView.convert(p, toCoordinateFrom: mapView))
         }
 
@@ -250,6 +266,27 @@ struct OSMMapView: UIViewRepresentable {
                 }
             }
             return best?.0
+        }
+
+        // MARK: Markierte Stelle
+
+        var onProbe: ((Double?) -> Void)?
+        private var probeRoute: Route?
+        private var probeAnnotation: ProbeAnnotation?
+
+        func updateProbe(on mapView: MKMapView, route: Route?, probe: Double?) {
+            probeRoute = route
+            guard let route, let probe, let q = route.point(atDistance: probe) else {
+                if let probeAnnotation { mapView.removeAnnotation(probeAnnotation) }
+                probeAnnotation = nil
+                return
+            }
+            let label = Format.km(probe) + (q.ele.map { " · \(Int($0.rounded())) m" } ?? "")
+            if let a = probeAnnotation, a.label == label { return }
+            if let probeAnnotation { mapView.removeAnnotation(probeAnnotation) }
+            let a = ProbeAnnotation(coordinate: q.coordinate, label: label)
+            mapView.addAnnotation(a)
+            probeAnnotation = a
         }
 
         // MARK: Grobplanung
@@ -417,6 +454,34 @@ struct OSMMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let probe = annotation as? ProbeAnnotation {
+                let view = MKAnnotationView(annotation: probe, reuseIdentifier: nil)
+                let dot = UIView(frame: CGRect(x: 0, y: 0, width: 16, height: 16))
+                dot.backgroundColor = .white
+                dot.layer.cornerRadius = 8
+                dot.layer.borderWidth = 3
+                dot.layer.borderColor = UIColor(red: 1, green: 0.54, blue: 0.12, alpha: 1).cgColor
+                let label = UILabel()
+                label.text = "  \(probe.label)  "
+                label.font = .systemFont(ofSize: 12, weight: .semibold)
+                label.textColor = .white
+                label.backgroundColor = UIColor(white: 0, alpha: 0.75)
+                label.layer.cornerRadius = 6
+                label.clipsToBounds = true
+                label.sizeToFit()
+                let w = max(label.bounds.width, 16)
+                view.frame = CGRect(x: 0, y: 0, width: w, height: 16 + 4 + label.bounds.height)
+                dot.frame.origin = CGPoint(x: (w - 16) / 2, y: 0)
+                label.frame.origin = CGPoint(x: (w - label.bounds.width) / 2, y: 20)
+                view.addSubview(dot)
+                view.addSubview(label)
+                // Punkt genau auf der Route, Beschriftung darunter.
+                view.centerOffset = CGPoint(x: 0, y: view.frame.height / 2 - 8)
+                view.isUserInteractionEnabled = false
+                view.displayPriority = .required
+                view.zPriority = .max
+                return view
+            }
             if let via = annotation as? ViaAnnotation {
                 let view = MKAnnotationView(annotation: via, reuseIdentifier: nil)
                 let label = UILabel(frame: CGRect(x: 0, y: 0, width: 28, height: 28))
@@ -578,6 +643,16 @@ final class StageAnnotation: NSObject, MKAnnotation {
     init(number: Int, coordinate: CLLocationCoordinate2D) {
         self.number = number
         self.coordinate = coordinate
+    }
+}
+
+/// Markierte Stelle der Route mit Strecke und Höhe.
+final class ProbeAnnotation: NSObject, MKAnnotation {
+    let coordinate: CLLocationCoordinate2D
+    let label: String
+    init(coordinate: CLLocationCoordinate2D, label: String) {
+        self.coordinate = coordinate
+        self.label = label
     }
 }
 

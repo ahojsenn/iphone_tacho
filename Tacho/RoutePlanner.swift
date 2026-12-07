@@ -30,7 +30,9 @@ final class RoutePlanner: ObservableObject {
     /// Hinweis, falls der Leitweg über openrouteservice nicht geklappt hat.
     @Published private(set) var guideWarning: String?
 
-    @Published private(set) var route: Route?
+    @Published private(set) var route: Route? { didSet { if route?.id != oldValue?.id { probe = nil } } }
+    /// Angetippte Stelle der Route (Meter ab Start): im Höhenprofil und auf der Karte markiert.
+    @Published var probe: Double?
     @Published private(set) var isCalculating = false
     /// Während einer Berechnung: alle Punkte, damit die Karte schon dorthin springen kann.
     @Published private(set) var pending: [CLLocationCoordinate2D]?
@@ -84,7 +86,7 @@ final class RoutePlanner: ObservableObject {
 
     /// Nach neuem Start oder Ziel: lange Strecke ohne Zwischenhalte → erst grob planen.
     func checkRough(currentLocation: CLLocationCoordinate2D?) {
-        guard vias.isEmpty, let destination, let from = start?.coordinate ?? currentLocation else { return }
+        guard route?.importedName == nil, vias.isEmpty, let destination, let from = start?.coordinate ?? currentLocation else { return }
         if Self.distance(from, destination.coordinate) > Self.roughKm * 1000 {
             route = nil
             rough = true
@@ -211,22 +213,43 @@ final class RoutePlanner: ObservableObject {
                                      progress: ((CalcProgress) -> Void)? = nil,
                                      onGuideError: ((String) -> Void)? = nil) async throws -> Route {
         let m = pts.count - 1
-        if m == 1 {
-            return try await BRouter.route(from: pts[0], to: pts[1], profile: profile, guide: guide,
-                                           progress: { i, n in progress?(CalcProgress(i: i, n: n)) },
-                                           onGuideError: onGuideError)
-        }
         var parts: [Route] = []
         for k in 1...m {
-            progress?(CalcProgress(i: 0, n: -1, k: k, m: m))
-            parts.append(try await BRouter.route(from: pts[k - 1], to: pts[k], profile: profile,
-                                                 progress: { i, n in progress?(CalcProgress(i: i, n: n, k: k, m: m)) },
-                                                 onGuideError: onGuideError))
+            // Unveränderte Abschnitte kommen aus dem Speicher: Neuer oder gelöschter Zwischenhalt
+            // → nur die Abschnitte daneben werden neu berechnet.
+            let key = sectionKey(pts[k - 1], pts[k], profile)
+            let part: Route
+            if let cached = sectionCache[key] {
+                part = cached
+            } else {
+                if m > 1 { progress?(CalcProgress(i: 0, n: -1, k: k, m: m)) }
+                part = try await BRouter.route(from: pts[k - 1], to: pts[k], profile: profile, guide: m == 1 ? guide : nil,
+                                               progress: { i, n in progress?(CalcProgress(i: i, n: n, k: k, m: m)) },
+                                               onGuideError: onGuideError)
+            }
+            remember(part, key: key)
+            parts.append(part)
         }
+        if m == 1 { return parts[0] }
         var r = BRouter.join(parts, profile: profile, cutSpikes: false)
         r.legs = parts.reduce(0) { $0 + ($1.legs ?? 1) }
         r.sections = parts.count
         return r
+    }
+
+    /// Bereits berechnete Abschnitte (zwischen zwei Punkten, je Profil); zuletzt benutzte zuletzt.
+    private static var sectionCache: [String: Route] = [:]
+    private static var sectionOrder: [String] = []
+
+    private static func sectionKey(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D, _ profile: RouteProfile) -> String {
+        String(format: "%@:%.5f,%.5f>%.5f,%.5f", profile.rawValue, a.latitude, a.longitude, b.latitude, b.longitude)
+    }
+
+    private static func remember(_ r: Route, key: String) {
+        sectionCache[key] = r
+        sectionOrder.removeAll { $0 == key }
+        sectionOrder.append(key)
+        while sectionOrder.count > 60 { sectionCache[sectionOrder.removeFirst()] = nil }
     }
 
     /// Vergleich gilt nur für dieselben Punkte (auf etwa 10 m genau).
@@ -266,6 +289,62 @@ final class RoutePlanner: ObservableObject {
                 guard !Task.isCancelled else { return }
             }
         }
+    }
+
+    // MARK: GPX
+
+    /// GPX übernehmen: ein Track wird direkt zur Route, sonst werden die Punkte zur Grobplanung.
+    /// Wirft, wenn die Datei keine brauchbaren Punkte enthält.
+    func importGPX(_ g: GPXFile, fileName: String) throws {
+        let base = g.name?.isEmpty == false ? g.name! : fileName
+        task?.cancel()
+        compareTask?.cancel()
+        isComparing = false
+        isCalculating = false
+        pending = nil
+        progress = nil
+        errorText = nil
+        comparisons = [:]
+        compareErrors = [:]
+        comparisonKey = nil
+        if g.track.count >= 2, let a = g.track.first, let z = g.track.last {
+            let r = Route(track: g.track, profile: profile, name: base)
+            route = r
+            vias = []
+            rough = false
+            start = Waypoint(name: "Start (\(base))", coordinate: .init(latitude: a.lat, longitude: a.lon))
+            destination = Waypoint(name: "Ziel (\(base))", coordinate: .init(latitude: z.lat, longitude: z.lon))
+            // Als berechnet für diese Punkte merken: Eine Neuberechnung übernimmt dann den Track.
+            let pts = [CLLocationCoordinate2D(latitude: a.lat, longitude: a.lon), CLLocationCoordinate2D(latitude: z.lat, longitude: z.lon)]
+            prepareComparisons(pts)
+            comparisons[profile] = r
+        } else if g.marks.count >= 2 {
+            let m = g.marks.enumerated().map { i, q in
+                Waypoint(name: q.name ?? (i == 0 ? "Start" : "Punkt \(i + 1)"), coordinate: .init(latitude: q.lat, longitude: q.lon))
+            }
+            route = nil
+            rough = true
+            vias = Array(m.dropFirst().dropLast())
+            start = m.first
+            destination = m.last
+        } else {
+            throw BRouter.Failure(message: "In der Datei sind keine Track- oder Routenpunkte.")
+        }
+        save()
+    }
+
+    /// Geplante Route als GPX-Track bzw. in der Grobplanung die Punkte als GPX-Route; als Datei zum Teilen.
+    func exportGPX(currentLocation: CLLocationCoordinate2D?) throws -> URL {
+        let pts = points(currentLocation: currentLocation)
+        let title = pts.count > 1 ? "\(pts[0].name) – \(pts[pts.count - 1].name)" : "Route"
+        let text: String
+        if !rough, let route { text = route.gpx(title: title) }
+        else if pts.count > 1 { text = GPXFile.route(pts, title: title) }
+        else { throw BRouter.Failure(message: "Noch keine Route geplant.") }
+        let safe = title.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: "-")
+        let url = URL.temporaryDirectory.appending(path: "\(safe.isEmpty ? "route" : String(safe.prefix(60))).gpx")
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return url
     }
 
     /// Start und Ziel tauschen (Zwischenhalte umgekehrt). Ist der Start die eigene Position,

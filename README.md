@@ -67,6 +67,11 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
 - Track, Route und Einstellungen liegen im `localStorage` des Browsers.
 - **Grobplanung:** Ab etwa 75 km Luftlinie zeigt Tacho erst Luftlinien und fragt bei langen Abschnitten nach
   Zwischenhalten (Tipp auf die Karte oder Suche; jederzeit löschbar), dann wird Abschnitt für Abschnitt gerechnet.
+- **GPX:** Im Planen-Feld „GPX“: Track laden (wird zur Route) oder Punkte laden (werden zur Grobplanung);
+  geplante Route bzw. Punkte als GPX speichern/teilen.
+- **Höhenprofil ↔ Karte:** Profil oder Balken antippen/überstreichen zeigt die Stelle auf der Karte;
+  Tipp auf die Route zeigt die Stelle im Profil. „Tour zeigen“ holt die ganze Tour ins Bild.
+- Beim Ändern von Zwischenhalten werden nur die betroffenen Abschnitte neu berechnet.
 - **Grobplanungsseite:** https://ahojsenn.github.io/iphone_tacho/grob.html – Start, Ziel und
   Zwischenpunkte von Hand setzen, nur Luftlinien; mit geschätzter Wegstrecke, Tagen und GPX-Export.
 - **Lange Strecken:** Was der öffentliche BRouter-Server nicht in 7 s schafft, rechnet Tacho in Teilstücken

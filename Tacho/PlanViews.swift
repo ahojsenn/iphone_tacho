@@ -131,6 +131,8 @@ struct PlaceSearchSheet: View {
 struct PlanPanel: View {
     @EnvironmentObject private var planner: RoutePlanner
     let currentLocation: CLLocationCoordinate2D?
+    let onImportGPX: () -> Void
+    let onExportGPX: () -> Void
     let onEdit: (WaypointRole) -> Void
     @AppStorage(OpenRouteService.keyDefaultsName) private var orsKey = ""
     @State private var editingKey = false
@@ -198,6 +200,18 @@ struct PlanPanel: View {
                     Image(systemName: "arrow.up.arrow.down")
                 }
                 .disabled(planner.destination == nil)
+                Menu {
+                    Button(action: onImportGPX) {
+                        Label("GPX laden …", systemImage: "square.and.arrow.down")
+                        Text("Track → Route; nur Punkte → Grobplanung")
+                    }
+                    Button(action: onExportGPX) {
+                        Label(planner.rough ? "Punkte als GPX teilen" : "Route als GPX teilen", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(planner.route == nil && !(planner.rough && planner.destination != nil))
+                } label: {
+                    Text("GPX")
+                }
                 Spacer(minLength: 4)
                 if planner.destination != nil || planner.start != nil {
                     Button("Löschen", role: .destructive) { planner.clear() }
@@ -276,20 +290,46 @@ struct RouteSummaryPanel: View {
                     }
                     .font(.subheadline.weight(.semibold))
                 }
-                HStack(spacing: 6) {
-                    Image(systemName: "car.fill")
-                    Text("\(route.trafficLevel.name.capitalizedFirst) · ≈ \(Format.cars(route.carsPerMinute))")
-                    Spacer(minLength: 0)
-                    Text("grobe Schätzung").font(.caption2).foregroundStyle(.white.opacity(0.6))
+                if let name = route.importedName {
+                    Label("Aus GPX: \(name) · Belag und Verkehr unbekannt, Fahrzeit grob (18 km/h)", systemImage: "doc")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.85))
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "car.fill")
+                        Text("\(route.trafficLevel.name.capitalizedFirst) · ≈ \(Format.cars(route.carsPerMinute))")
+                        Spacer(minLength: 0)
+                        Text("grobe Schätzung").font(.caption2).foregroundStyle(.white.opacity(0.6))
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(route.trafficLevel.color)
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(route.trafficLevel.color)
                 if open {
-                    ElevationProfile(route: route, position: nil)
+                    ElevationProfile(route: route, position: nil, probe: planner.probe) { planner.probe = $0 }
                         .frame(height: 90)
                 }
-                SurfaceBar(route: route, showLegend: open)
-                TrafficBar(route: route, showLegend: open)
+                if !route.segments.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        SurfaceBar(route: route, showLegend: open)
+                        TrafficBar(route: route, showLegend: open)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        // Mit dem Finger über die Balken: Stelle auf der Karte zeigen.
+                        GeometryReader { geo in
+                            ZStack(alignment: .topLeading) {
+                                if let probe = planner.probe {
+                                    Rectangle().fill(.white).frame(width: 2, height: 8)
+                                        .offset(x: probe / max(route.length, 1) * geo.size.width - 1)
+                                }
+                                Rectangle().fill(.clear).contentShape(Rectangle())
+                                    .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                                        let f = min(max(0, g.location.x / max(geo.size.width, 1)), 1)
+                                        planner.probe = f * route.length
+                                    })
+                            }
+                        }
+                    }
+                }
                 if planner.comparisons.count + planner.compareErrors.count > 1 || planner.isComparing {
                     if open {
                         ProfileComparison()
@@ -438,6 +478,9 @@ struct ElevationProfile: View {
     let route: Route
     /// Eigene Position als Strecke ab Start (Meter), wird als Linie markiert.
     let position: Double?
+    /// Angetippte Stelle (Meter ab Start); mit `onProbe` lässt sie sich per Finger setzen.
+    var probe: Double? = nil
+    var onProbe: ((Double) -> Void)? = nil
 
     private struct Sample: Identifiable {
         let id: Int
@@ -473,6 +516,25 @@ struct ElevationProfile: View {
                 RuleMark(x: .value("Position", position / 1000))
                     .foregroundStyle(.white)
                     .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+            if let probe {
+                RuleMark(x: .value("Stelle", probe / 1000))
+                    .foregroundStyle(.white)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+        }
+        .chartOverlay { proxy in
+            if let onProbe {
+                GeometryReader { geo in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                            guard let plot = proxy.plotFrame else { return }
+                            let x = g.location.x - geo[plot].origin.x
+                            if let km: Double = proxy.value(atX: min(max(0, x), geo[plot].width)) {
+                                onProbe(min(max(0, km * 1000), route.length))
+                            }
+                        })
+                }
             }
         }
         .chartXScale(domain: 0...max(route.length / 1000, 0.1))
