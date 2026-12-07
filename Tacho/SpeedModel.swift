@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import UIKit
 
 /// Liefert Geschwindigkeit, Position und Fahrtrichtung aus GPS-Daten
 /// und gibt jede Position an die Track-Aufzeichnung weiter.
@@ -13,6 +14,9 @@ final class SpeedModel: NSObject, ObservableObject {
 
     /// Fahrtrichtung in Grad (0 = Norden). Bleibt im Stand auf dem letzten Wert.
     @Published private(set) var course: CLLocationDirection?
+
+    /// Kompass: wohin die Oberkante des Bildschirms zeigt (Grad, 0 = Norden), falls verfügbar.
+    @Published private(set) var compass: CLLocationDirection?
 
     /// Aktueller Berechtigungsstatus für Standortdienste.
     @Published private(set) var authorizationStatus: CLAuthorizationStatus = .notDetermined
@@ -43,6 +47,21 @@ final class SpeedModel: NSObject, ObservableObject {
         // Nicht von selbst pausieren, sonst entstehen Lücken im Track.
         locationManager.pausesLocationUpdatesAutomatically = false
         authorizationStatus = locationManager.authorizationStatus
+        // Kompass erst ab 4° Änderung melden, damit die Karte im Stand ruhig bleibt.
+        locationManager.headingFilter = 4
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateHeadingOrientation() }
+        }
+        updateHeadingOrientation()
+    }
+
+    /// Der Kompass soll sich auf die Oberkante des Bildschirms beziehen, auch im Querformat.
+    private func updateHeadingOrientation() {
+        let o = UIDevice.current.orientation
+        guard [.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight].contains(o),
+              let c = CLDeviceOrientation(rawValue: Int32(o.rawValue)) else { return }
+        locationManager.headingOrientation = c
     }
 
     /// Fragt die Berechtigung an (nur beim ersten Mal sichtbar) und startet die Ortung.
@@ -77,6 +96,7 @@ final class SpeedModel: NSObject, ObservableObject {
     func enterBackground() {
         track.save()
         if !track.isRecording { locationManager.stopUpdatingLocation() }
+        locationManager.stopUpdatingHeading()
     }
 
     /// Die App ist wieder vorne.
@@ -91,6 +111,7 @@ final class SpeedModel: NSObject, ObservableObject {
     private func startUpdates() {
         updateBackgroundMode()
         locationManager.startUpdatingLocation()
+        if CLLocationManager.headingAvailable() { locationManager.startUpdatingHeading() }
     }
 
     /// Verarbeitet neue Positionen (im Hintergrund kommen sie teils gebündelt).
@@ -163,6 +184,12 @@ extension SpeedModel: CLLocationManagerDelegate {
         MainActor.assumeIsolated {
             handle(locations: locations)
         }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+        guard newHeading.headingAccuracy >= 0 else { return }
+        let deg = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+        MainActor.assumeIsolated { compass = deg }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {

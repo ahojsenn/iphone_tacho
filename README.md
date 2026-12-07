@@ -75,6 +75,10 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
 - **Steigungen:** im Höhenprofil farbig markiert (gelb 4–7 %, rot 7–10 %, lila über 10 %).
 - Beim Ändern von Zwischenhalten werden nur die betroffenen Abschnitte neu berechnet; der Kartenausschnitt bleibt.
 - **App:** Zwei-Finger-Scrollen auf dem Trackpad zoomt die Karte (wie im Web).
+- **Tour als Link:** GPX → „Tour als Link teilen“; der Link enthält Start, Zwischenhalte, Ziel und Profil
+  (`?s=lat,lon,Name&v=…&z=…&p=Profil`), beim Öffnen wird die Route neu berechnet.
+- **Fahren:** eigener Zoom (Start: etwa 2 km Kartenbreite, eigenes Zoomen wird gemerkt);
+  „Fahrtrichtung oben“ nutzt im Stand den Kompass.
 - **Grobplanungsseite:** https://ahojsenn.github.io/iphone_tacho/grob.html – Start, Ziel und
   Zwischenpunkte von Hand setzen, nur Luftlinien; mit geschätzter Wegstrecke, Tagen und GPX-Export.
 - **Lange Strecken:** Was der öffentliche BRouter-Server nicht in 7 s schafft, rechnet Tacho in Teilstücken

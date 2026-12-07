@@ -133,9 +133,14 @@ struct OSMMapView: UIViewRepresentable {
 
         // MARK: Kamera
 
-        /// Kameraabstand in Metern; der Startwert entspricht etwa Zoomstufe 17.
-        /// Wird beim Zoomen durch den Nutzer übernommen.
-        private var distance: CLLocationDistance = 900
+        /// Kameraabstand in Metern beim Folgen; wird aus `rideWidth` bestimmt.
+        private var distance: CLLocationDistance = 3000
+        /// Kartenbreite beim Fahren (Meter); eigenes Zoomen beim Folgen ändert sie und wird gemerkt.
+        private var rideWidth: Double = UserDefaults.standard.object(forKey: "rideWidth") as? Double ?? 2000
+        /// Beim nächsten Folgen den Fahr-Zoom herstellen (nach dem Planen, nach „Zur Position“).
+        private var needsZoom = true
+        /// Der Nutzer zoomt gerade selbst (Finger, Doppeltipp, Trackpad).
+        private var userZooming = false
         private var lastCenter: CLLocationCoordinate2D?
         private var lastHeading: CLLocationDirection = 0
         private var userInteracting = false
@@ -146,9 +151,21 @@ struct OSMMapView: UIViewRepresentable {
         func follow(on mapView: MKMapView, center: CLLocationCoordinate2D?, heading: CLLocationDirection) {
             guard let center else {
                 lastCenter = nil   // nach dem Wiedereinschalten sofort zentrieren
+                needsZoom = true   // … und mit dem Fahr-Zoom
                 return
             }
             guard !userInteracting else { return }
+            if needsZoom {
+                // Abstand so wählen, dass die Kartenbreite `rideWidth` zeigt (aus dem aktuellen Verhältnis).
+                let w = visibleWidth(mapView)
+                if w > 20, w < 200_000 {
+                    distance = max(150, mapView.camera.centerCoordinateDistance * rideWidth / w)
+                    needsZoom = false
+                } else {
+                    distance = rideWidth * 1.5   // grobe Schätzung; beim nächsten Update genau
+                }
+                lastCenter = nil
+            }
             // Nur bei echter Änderung neu ausrichten, sonst stockt die Animation.
             if let last = lastCenter,
                abs(last.latitude - center.latitude) < 1e-7, abs(last.longitude - center.longitude) < 1e-7,
@@ -161,6 +178,17 @@ struct OSMMapView: UIViewRepresentable {
             lastHeading = heading
             let camera = MKMapCamera(lookingAtCenter: center, fromDistance: distance, pitch: 0, heading: heading)
             mapView.setCamera(camera, animated: !first)
+        }
+
+        /// Breite der Karte in Metern, quer durch die Mitte.
+        func visibleWidth(_ mapView: MKMapView) -> Double {
+            let b = mapView.bounds
+            guard b.width > 0 else { return 0 }
+            let a = mapView.convert(CGPoint(x: 0, y: b.midY), toCoordinateFrom: mapView)
+            let z = mapView.convert(CGPoint(x: b.width, y: b.midY), toCoordinateFrom: mapView)
+            guard CLLocationCoordinate2DIsValid(a), CLLocationCoordinate2DIsValid(z) else { return 0 }
+            return CLLocation(latitude: a.latitude, longitude: a.longitude)
+                .distance(from: CLLocation(latitude: z.latitude, longitude: z.longitude))
         }
 
         @objc func userPanned(_ g: UIPanGestureRecognizer) {
@@ -192,6 +220,7 @@ struct OSMMapView: UIViewRepresentable {
             switch g.state {
             case .began:
                 userInteracting = true
+                userZooming = true
                 lastScroll = .zero
             case .changed:
                 let t = g.translation(in: mapView)
@@ -219,6 +248,7 @@ struct OSMMapView: UIViewRepresentable {
             switch g.state {
             case .began:
                 userInteracting = true
+                userZooming = true
             case .ended, .cancelled, .failed:
                 userInteracting = false
                 lastCenter = nil   // beim nächsten Update mit neuem Zoom wieder auf die Position
@@ -231,9 +261,25 @@ struct OSMMapView: UIViewRepresentable {
             true
         }
 
+        func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
+            // Doppeltippen und andere MapKit-eigene Gesten erkennen.
+            let gestures = ([mapView] + mapView.subviews).flatMap { $0.gestureRecognizers ?? [] }
+            if gestures.contains(where: { [.began, .changed, .ended].contains($0.state) && !($0 is UIPanGestureRecognizer && $0.numberOfTouches < 2) }) {
+                userZooming = true
+            }
+        }
+
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-            // Zoom des Nutzers (auch Doppeltippen) für das Folgen übernehmen.
-            if hasCentered { distance = mapView.camera.centerCoordinateDistance }
+            // Selbst gezoomt (auch Doppeltippen) beim Folgen: als Fahr-Zoom übernehmen und merken.
+            // Kamerafahrten der App (z. B. Einpassen beim Planen) zählen nicht.
+            if userZooming, !userInteracting {
+                userZooming = false
+                if following, hasCentered {
+                    distance = mapView.camera.centerCoordinateDistance
+                    let w = visibleWidth(mapView)
+                    if w > 20 { rideWidth = w; UserDefaults.standard.set(w, forKey: "rideWidth") }
+                }
+            }
             // Kacheln rund um den sichtbaren Bereich vorladen.
             if let style, mapView.bounds.width > 0, mapView.visibleMapRect.size.width > 0 {
                 let zoomScale = Double(mapView.bounds.width) / mapView.visibleMapRect.size.width

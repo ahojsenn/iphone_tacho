@@ -33,9 +33,11 @@ struct ContentView: View {
 
     private let orange = Color(red: 1, green: 0.54, blue: 0.12)
 
-    /// Drehung der Karte: Fahrtrichtung oben oder Norden oben.
+    /// Drehung der Karte: Norden oben, oder Fahrtrichtung oben (im Stand die Kompassrichtung).
     private var mapHeading: CLLocationDirection {
-        mode == .ride && headsUp ? (speedModel.course ?? 0) : 0
+        guard mode == .ride && headsUp else { return 0 }
+        if speedModel.speedKmh > 5, let c = speedModel.course { return c }
+        return speedModel.compass ?? speedModel.course ?? 0
     }
 
     var body: some View {

@@ -244,7 +244,7 @@
       <div id="planButtons">
         <button id="profileBtn" class="btn">🚲 <span id="profileName">Trekking</span> <span id="profileDot" class="dotc" hidden></span></button>
         <button id="swap" class="btn" title="Start und Ziel tauschen">⇅</button>
-        <button id="gpxPlan" class="btn" title="GPX laden oder speichern">GPX</button>
+        <button id="gpxPlan" class="btn" title="GPX laden oder speichern, Tour als Link teilen">GPX</button>
         <span class="spacer"></span>
         <button id="clearPlan" class="link danger">Löschen</button>
       </div>
@@ -335,11 +335,11 @@ function climb(state, ele, threshold) {
 }
 
 // Zustand, der über Besuche erhalten bleibt
-let mode = store.get("tacho.mode", "ride");             // "ride" | "plan"
+let mode = new URLSearchParams(location.search).has("z") ? "plan" : store.get("tacho.mode", "ride");             // "ride" | "plan"
 let headsUp = store.get("tacho.headsUp", false);
 let styleId = store.get("tacho.mapStyle", "osm");
 let recording = store.get("tacho.recording", true);
-let rideZoom = store.get("tacho.rideZoom", 16);         // Zoom beim Fahren, unabhängig von der Planungsansicht
+let rideWidth = store.get("tacho.rideWidth", 2000);     // Kartenbreite beim Fahren in Metern (eigener Zoom, unabhängig vom Planen)
 
 // =====================================================================
 // Kartenstile (wie bikerouter.de), alle frei nutzbar mit Quellenangabe
@@ -464,30 +464,49 @@ function renderStyle() {
 let following = true;
 const followPadding = () => ({ top: map.getContainer().clientHeight / 3, bottom: 0, left: 0, right: 0 });
 
+let needZoom = true;          // beim nächsten Folgen den Fahr-Zoom herstellen
+
+/** Zoomstufe, bei der die Kartenbreite `rideWidth` Meter zeigt. */
+function rideZoomAt(lat) {
+  const w = map.getContainer().clientWidth || 390;
+  return Math.max(12, Math.min(19, Math.log2(78271.52 * Math.cos(lat * Math.PI / 180) * w / rideWidth)));
+}
+
 function setFollowing(on) {
   following = on;
+  if (on) needZoom = true;
   $("recenter").hidden = on;
   // Zoomen beim Folgen um die eigene Position, sonst um die Finger.
   map.touchZoomRotate.disable(); map.scrollZoom.disable();
   map.touchZoomRotate.enable(on ? { around: "center" } : undefined);
   map.touchZoomRotate.disableRotation();
   map.scrollZoom.enable(on ? { around: "center" } : undefined);
-  if (on) follow("zoom");
+  if (on) follow();
 }
 map.on("dragstart", () => { if (following) setFollowing(false); });
-map.on("zoomend", () => {
-  if (mode === "ride") { rideZoom = map.getZoom(); store.set("tacho.rideZoom", rideZoom); }
+map.on("zoomend", (e) => {
+  // Nur selbst gezoomt (Finger, Doppeltipp, Scrollen) und beim Folgen: als neuen Fahr-Zoom merken.
+  if (mode !== "ride" || !following || !e.originalEvent || !lastFix) return;
+  const w = map.getContainer().clientWidth;
+  rideWidth = 78271.52 * Math.cos(lastFix.lat * Math.PI / 180) * w / 2 ** map.getZoom();
+  store.set("tacho.rideWidth", rideWidth);
 });
 
 let firstCamera = true;
-function mapBearing() { return mode === "ride" && headsUp && heading !== null ? heading : 0; }
+/** Drehung der Karte: Norden oben, oder Fahrtrichtung oben (im Stand die Kompassrichtung). */
+function mapBearing() {
+  if (mode !== "ride" || !headsUp) return 0;
+  const moving = lastSpeed > 1.5;
+  if (moving && heading !== null) return heading;
+  return compass ?? heading ?? 0;
+}
 
 /** Kamera auf die eigene Position (mit Drehung). */
 function follow(force) {
   if (!following || !lastFix || mode !== "ride") return;
   const opts = { center: [lastFix.lon, lastFix.lat], bearing: mapBearing(), padding: followPadding() };
   // Beim (Wieder-)Einschalten des Folgens die Zoomstufe zum Fahren herstellen.
-  if (firstCamera || force === "zoom") opts.zoom = rideZoom;
+  if (needZoom) { opts.zoom = rideZoomAt(lastFix.lat); needZoom = false; }
   if (firstCamera || force === "jump") { map.jumpTo(opts); firstCamera = false; }
   else map.easeTo({ ...opts, duration: 900, easing: (t) => t });
 }
@@ -507,15 +526,18 @@ let staleTimer = null;
 let lastFix = null;           // letzte Position
 let prevFix = null;           // Position vor ≥ 1 s, für die Ersatzrechnung
 let heading = null;           // Fahrtrichtung in Grad, bleibt im Stand erhalten
+let lastSpeed = 0;            // m/s
+let compass = null;           // Kompass: wohin die Oberkante des Bildschirms zeigt (Grad), falls verfügbar
 let altitude = null;
 
 function showSpeed(kmh) { speedEl.textContent = Math.round(kmh).toFixed(0); }
 
 /** Gültige Geschwindigkeit in m/s übernehmen und den Timeout neu starten. */
 function acceptSpeed(ms) {
+  lastSpeed = ms;
   showSpeed(ms * 3.6);
   clearTimeout(staleTimer);
-  staleTimer = setTimeout(() => showSpeed(0), STALE_MS);
+  staleTimer = setTimeout(() => { lastSpeed = 0; showSpeed(0); }, STALE_MS);
 }
 
 function onPosition(pos) {
@@ -573,9 +595,38 @@ function renderOrientation() {
 $("orient").addEventListener("click", () => {
   headsUp = !headsUp;
   store.set("tacho.headsUp", headsUp);
+  if (headsUp) startCompass();
   renderOrientation();
   follow();
 });
+
+// --- Kompass: damit „Fahrtrichtung oben“ auch im Stand sofort dreht ---
+let compassOn = false, compassShown = null, compassTimer = 0;
+function onCompass(e) {
+  let deg = null;
+  if (typeof e.webkitCompassHeading === "number") deg = e.webkitCompassHeading;               // iOS
+  else if (e.absolute && typeof e.alpha === "number") deg = 360 - e.alpha;                   // Android
+  if (deg === null || isNaN(deg)) return;
+  const angle = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
+  compass = (deg + angle + 360) % 360;
+  // Ruhig halten: erst ab 4° Änderung und höchstens alle 0,4 s neu drehen.
+  const now = Date.now(), diff = compassShown === null ? 999 : Math.abs(((compass - compassShown + 540) % 360) - 180);
+  if (diff < 4 || now - compassTimer < 400) return;
+  compassShown = compass; compassTimer = now;
+  if (mode === "ride" && headsUp && lastSpeed <= 1.5) { renderOrientation(); follow(); }
+}
+/** Kompass einschalten (iOS fragt beim ersten Mal; muss aus einem Tipp heraus passieren). */
+function startCompass() {
+  if (compassOn || typeof DeviceOrientationEvent === "undefined") return;
+  const listen = () => {
+    compassOn = true;
+    if ("ondeviceorientationabsolute" in window) addEventListener("deviceorientationabsolute", onCompass);
+    else addEventListener("deviceorientation", onCompass);
+  };
+  if (typeof DeviceOrientationEvent.requestPermission === "function") {
+    DeviceOrientationEvent.requestPermission().then((s) => { if (s === "granted") listen(); }).catch(() => {});
+  } else listen();
+}
 
 // =====================================================================
 // Track-Aufzeichnung (GPX)
@@ -1028,6 +1079,42 @@ const PLAN_KEY = "tacho.plan.v1";
 const plan = Object.assign({ start: null, dest: null, profile: "trekking", route: null, stageKm: 0, vias: [], rough: false },
   store.get(PLAN_KEY, {}));
 if (!Array.isArray(plan.vias)) plan.vias = [];
+
+// --- Tour als Link: ?s=Start&z=Ziel&v=Zwischenhalt…&p=Profil[&g=1 grob][&e=Etappen-km] ---
+// Punkte als „lat,lon,Name“ (Name optional).
+function pointParam(q) { return `${q.lat.toFixed(5)},${q.lon.toFixed(5)}` + (q.name ? "," + q.name : ""); }
+function parsePoint(v) {
+  if (!v) return null;
+  const [lat, lon, ...name] = v.split(","), q = { lat: +lat, lon: +lon, name: name.join(",") || "Punkt" };
+  return isFinite(q.lat) && isFinite(q.lon) && Math.abs(q.lat) <= 90 && Math.abs(q.lon) <= 180 ? q : null;
+}
+/** Link zur geplanten Tour (oder null, wenn Start/Ziel fehlen). */
+function planLink() {
+  const pts = planPoints();
+  if (pts.length < 2) return null;
+  const u = new URLSearchParams();
+  u.set("s", pointParam(pts[0]));
+  plan.vias.forEach((q) => u.append("v", pointParam(q)));
+  u.set("z", pointParam(pts[pts.length - 1]));
+  u.set("p", plan.profile);
+  if (plan.rough) u.set("g", "1");
+  if (plan.stageKm) u.set("e", String(plan.stageKm));
+  // Kommas und Leerzeichen lesbar lassen.
+  return location.origin + location.pathname + "?" + u.toString().replace(/%2C/g, ",");
+}
+/** Tour aus dem Link übernehmen (ersetzt die gespeicherte Planung); danach die Adresse aufräumen. */
+const linkPlan = (() => {
+  const u = new URLSearchParams(location.search), start = parsePoint(u.get("s")), dest = parsePoint(u.get("z"));
+  if (!start || !dest) return false;
+  Object.assign(plan, {
+    start, dest, vias: u.getAll("v").map(parsePoint).filter(Boolean),
+    profile: u.get("p") || "trekking", rough: u.get("g") === "1", stageKm: +u.get("e") || 0, route: null,
+  });
+  store.set(PLAN_KEY, plan);
+  store.set("tacho.mode", "plan");
+  history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
+  return true;
+})();
 let progress = null;   // { i, n } während einer Berechnung in Teilstücken
 let orsWarning = null; // Hinweis, falls der Leitweg über openrouteservice nicht geklappt hat
 const STAGES = [
@@ -1759,8 +1846,21 @@ $("gpxPlan").addEventListener("click", () => {
     { label: "📂 GPX laden …", sub: "Track → Route; nur Punkte → Grobplanung", action: () => $("gpxFile").click() },
     { label: plan.rough ? "💾 Punkte als GPX speichern" : "💾 Route als GPX speichern", disabled: !canSave,
       action: () => saveGpx(fileSafe(pts.length ? `${pts[0].name}-${pts[pts.length - 1].name}` : "route") + ".gpx", planGpx()) },
+    { label: "🔗 Tour als Link teilen", sub: "Start, Ziel, Zwischenhalte und Profil", disabled: pts.length < 2, action: shareLink },
   ]);
 });
+/** Link teilen (Teilen-Menü), sonst in die Zwischenablage. */
+async function shareLink() {
+  const url = planLink(), pts = planPoints();
+  if (!url) return;
+  if (navigator.share) {
+    try { await navigator.share({ title: `Tour ${pts[0].name} – ${pts[pts.length - 1].name}`, url }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  try { await navigator.clipboard.writeText(url); alert("Link kopiert:\n" + url); }
+  catch { prompt("Link zur Tour:", url); }
+}
+
 $("gpxFile").addEventListener("change", () => {
   const f = $("gpxFile").files[0];
   $("gpxFile").value = "";
@@ -2182,6 +2282,7 @@ $("go").addEventListener("click", () => {
   started = true;
   $("start").hidden = true;
   keepAwake();
+  if (headsUp) startCompass();
   if (DEMO) { startDemo(); return; }
   if (!window.isSecureContext || !("geolocation" in navigator)) { statusEl.textContent = "Standort nur über HTTPS verfügbar."; return; }
   statusEl.textContent = "Warte auf GPS …";
@@ -2193,6 +2294,12 @@ renderStyle();
 renderTrackButtons();
 redrawTrack();
 setMode(mode);
+// Tour aus einem Link: gleich berechnen (bzw. grob zeigen) und ins Bild holen.
+if (linkPlan) {
+  autoFit = true;
+  showMarkers();
+  if (plan.rough) { renderPlan(); showRough(true); } else calculate();
+}
 </script>
 </body>
 </html>
