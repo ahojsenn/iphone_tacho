@@ -67,6 +67,8 @@ struct ContentView: View {
                            stageEnds: planner.rough ? [] : (planner.route?.stages(km: planner.stageKm) ?? []).dropLast().map(\.to.coordinate),
                            probe: mode == .plan && !planner.rough ? planner.probe : nil,
                            onProbe: mode == .plan && !planner.rough ? { planner.probe = $0 } : nil,
+                           selection: mode == .plan && !planner.rough
+                               ? planner.selection.flatMap { s in planner.route?.coordinates(in: s) } ?? [] : [],
                            focus: focus,
                            fitRoute: mode == .plan,
                            autoFit: planner.autoFit,
@@ -80,29 +82,24 @@ struct ContentView: View {
 
             // Bedienelemente innerhalb der sicheren Ränder (Kamera-Aussparung, Home-Leiste).
             GeometryReader { geo in
+              ZStack(alignment: .bottomTrailing) {
                 VStack(spacing: 8) {
-                    if mode == .ride {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                speedDisplay(size: geo.size)
-                                HStack(spacing: 8) {
-                                    orientationButton
-                                    styleMenu
-                                }
-                            }
-                            Spacer(minLength: 8)
-                            trackButtons
-                        }
-                    } else {
-                        HStack(alignment: .top) {
+                    HStack(alignment: .top) {
+                        if mode == .ride {
+                            speedDisplay(size: geo.size)
+                        } else {
                             PlanPanel(currentLocation: here,
                                       onImportGPX: { importingGPX = true },
                                       onExportGPX: exportPlanGPX) { searchRole = $0 }
                                 .readFrame { frames["plan"] = $0 }
-                            Spacer(minLength: 8)
-                            styleMenu
-                                .readFrame { frames["style"] = $0 }
                         }
+                        Spacer(minLength: 8)
+                        // Rechts oben: Menü (Fahren/Planen, Tour, Karte, Track) und beim Fahren der Kompass.
+                        VStack(spacing: 8) {
+                            mainMenu
+                            if mode == .ride { orientationButton }
+                        }
+                        .readFrame { frames["corner"] = $0 }
                     }
                     Spacer(minLength: 0)
                     HStack(alignment: .bottom) {
@@ -114,23 +111,15 @@ struct ContentView: View {
                             }
                             .readFrame { frames["panel"] = $0 }
                         } else if planner.route != nil || planner.isCalculating || planner.errorText != nil {
-                            RouteSummaryPanel(onStart: startRide, onRetry: recalculate) { st in
+                            RouteSummaryPanel(onRetry: recalculate,
+                                              onFocus: { focus = FocusRequest(id: (focus?.id ?? 0) + 1, coordinates: $0) }) { st in
                                 let pts = planner.route?.points.filter { $0.dist >= st.from.dist && $0.dist <= st.to.dist } ?? []
                                 focus = FocusRequest(id: (focus?.id ?? 0) + 1, coordinates: pts.map(\.coordinate))
                             }
                             .readFrame { frames["panel"] = $0 }
                         }
                         Spacer(minLength: 8)
-                        if mode == .plan {
-                            // Planen: die ganze geplante Tour ins Bild holen.
-                            if planner.route != nil || planner.points(currentLocation: here).count > 1 {
-                                Button(action: focusOnTour) {
-                                    Label("Tour zeigen", systemImage: "map")
-                                }
-                                .buttonStyle(OverlayButtonStyle())
-                                .readFrame { frames["tour"] = $0 }
-                            }
-                        } else if !following {
+                        if mode == .ride && !following {
                             Button {
                                 following = true
                             } label: {
@@ -139,26 +128,22 @@ struct ContentView: View {
                             .buttonStyle(OverlayButtonStyle())
                         }
                     }
-                    Picker("Modus", selection: $mode) {
-                        Text("Fahren").tag(AppMode.ride)
-                        Text("Planen").tag(AppMode.plan)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 240)
-                    .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 9))
-                    .readFrame { frames["picker"] = $0 }
-                    .colorScheme(.dark)
-                    // Dauerhaft sichtbare Quellenangabe unten im Bild.
-                    Text(mapStyle.attribution)
-                        .font(.caption2)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(.black.opacity(0.5), in: Capsule())
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 10)
-                .padding(.bottom, 4)
+                // Platz für die Quellenangabe nur, wenn unten kein sicherer Rand (Home-Leiste) ist.
+                .padding(.bottom, geo.safeAreaInsets.bottom >= 14 ? 2 : 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Quellenangabe klein in der Ecke unten rechts (in der Home-Leiste, falls vorhanden).
+                Text(mapStyle.attribution)
+                    .font(.system(size: 9))
+                    .lineLimit(1)
+                    .foregroundStyle(.black.opacity(0.75))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(.white.opacity(0.6), in: UnevenRoundedRectangle(topLeadingRadius: 6))
+                    .offset(x: geo.safeAreaInsets.trailing, y: geo.safeAreaInsets.bottom)
+              }
             }
         }
         .background(Color(red: 0.87, green: 0.89, blue: 0.9))
@@ -239,8 +224,8 @@ struct ContentView: View {
     private var fitAreas: [UIEdgeInsets] {
         guard let screen = frames["screen"], screen.height > 0 else { return [] }
         let W = screen.width, H = screen.height
-        let plan = frames["plan"], style = frames["style"], panel = frames["panel"]
-        let lowest = min(frames["tour"]?.minY ?? H, frames["picker"]?.minY ?? H, H)
+        let plan = frames["plan"], style = frames["corner"], panel = frames["panel"]
+        let lowest = H - 14   // Quellenangabe
         var areas = [UIEdgeInsets(top: max(plan?.maxY ?? 0, style?.maxY ?? 0) + 14, left: 20,
                                   bottom: H - min(panel?.minY ?? H, lowest) + 14, right: 20)]
         let besideX = max(plan?.maxX ?? 0, panel?.maxX ?? 0)
@@ -313,11 +298,6 @@ struct ContentView: View {
         }
     }
 
-    private func startRide() {
-        mode = .ride
-        following = true
-    }
-
     // MARK: - Tacho
 
     /// Zahl plus Einheit auf halbtransparentem, abgerundetem Hintergrund.
@@ -367,61 +347,76 @@ struct ContentView: View {
         Button {
             headsUp.toggle()
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "location.north.circle.fill")
-                    .font(.title2)
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, .red)
-                    .rotationEffect(.degrees(-mapHeading))
-                    .animation(.linear(duration: 0.6), value: mapHeading)
-                Text(headsUp ? "Fahrtrichtung" : "Norden")
-            }
+            Image(systemName: "location.north.circle.fill")
+                .font(.title2)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, headsUp ? orange : .red)
+                .rotationEffect(.degrees(-mapHeading))
+                .animation(.linear(duration: 0.6), value: mapHeading)
         }
-        .buttonStyle(OverlayButtonStyle())
+        .buttonStyle(RoundButtonStyle())
+        .accessibilityLabel(headsUp ? "Fahrtrichtung oben" : "Norden oben")
     }
 
-    // MARK: - Kartenstil
+    // MARK: - Menü
 
-    private var styleMenu: some View {
+    /// Menü rechts oben: Fahren/Planen, Tour zeigen, Kartenstil, Track.
+    private var mainMenu: some View {
         Menu {
-            Picker("Karte", selection: $mapStyle) {
-                ForEach(MapStyle.allCases) { Text($0.name).tag($0) }
+            Picker("Modus", selection: $mode) {
+                Label("Fahren", systemImage: "bicycle").tag(AppMode.ride)
+                Label("Planen", systemImage: "map").tag(AppMode.plan)
+            }
+            if mode == .plan {
+                Button(action: focusOnTour) {
+                    Label("Tour zeigen", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .disabled(planner.route == nil && planner.points(currentLocation: here).count < 2)
+            }
+            Menu {
+                Picker("Karte", selection: $mapStyle) {
+                    ForEach(MapStyle.allCases) { Text($0.name).tag($0) }
+                }
+            } label: {
+                Label("Karte: \(mapStyle.shortName)", systemImage: "map.fill")
+            }
+            Section("Track · \(trackKm)") {
+                Button {
+                    track.isRecording.toggle()
+                } label: {
+                    Label(track.isRecording ? "Aufnahme anhalten" : "Aufnahme fortsetzen",
+                          systemImage: track.isRecording ? "pause.circle" : "record.circle")
+                }
+                Button(action: exportGPX) {
+                    Label("Track als GPX sichern", systemImage: "square.and.arrow.up")
+                }
+                .disabled(track.points.count < 2)
+                Button(role: .destructive) {
+                    confirmReset = true
+                } label: {
+                    Label("Neuer Track", systemImage: "trash")
+                }
+                .disabled(track.points.isEmpty)
             }
         } label: {
-            Label(mapStyle.shortName, systemImage: "map")
+            Image(systemName: "line.3.horizontal")
+                .font(.title3.weight(.semibold))
+                .overlay(alignment: .topTrailing) {
+                    // Roter Punkt: es wird aufgezeichnet.
+                    if track.isRecording {
+                        Circle().fill(.red).frame(width: 8, height: 8).offset(x: 9, y: -7)
+                    }
+                }
         }
-        .buttonStyle(OverlayButtonStyle())
+        .buttonStyle(RoundButtonStyle())
+    }
+
+    private var trackKm: String {
+        guard track.points.count >= 2 else { return "noch leer" }
+        return (track.distance / 1000).formatted(.number.precision(.fractionLength(1))) + " km"
     }
 
     // MARK: - Track
-
-    private var trackButtons: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            Button {
-                exportGPX()
-            } label: {
-                Text(gpxLabel).foregroundStyle(orange)
-            }
-            .disabled(track.points.count < 2)
-
-            Button {
-                track.isRecording.toggle()
-            } label: {
-                Label(track.isRecording ? "Aufnahme" : "Pausiert",
-                      systemImage: track.isRecording ? "record.circle" : "pause.circle")
-            }
-
-            Button("Neuer Track") { confirmReset = true }
-                .disabled(track.points.isEmpty)
-        }
-        .buttonStyle(OverlayButtonStyle())
-    }
-
-    private var gpxLabel: String {
-        guard track.points.count >= 2 else { return "GPX" }
-        let km = (track.distance / 1000).formatted(.number.precision(.fractionLength(1)))
-        return "GPX · \(km) km"
-    }
 
     private func exportGPX() {
         do {
@@ -456,6 +451,16 @@ struct OverlayButtonStyle: ButtonStyle {
             .padding(.vertical, 8)
             .background(.black.opacity(configuration.isPressed ? 0.75 : 0.55), in: RoundedRectangle(cornerRadius: 12))
             .opacity(isEnabled ? 1 : 0.6)
+    }
+}
+
+/// Runde (quadratische) Knöpfe über der Karte, z. B. Menü und Kompass.
+struct RoundButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .background(.black.opacity(configuration.isPressed ? 0.75 : 0.55), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

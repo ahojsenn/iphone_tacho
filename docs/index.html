@@ -53,6 +53,7 @@
   #rideTop { position:fixed; left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); top:calc(10px + var(--sat));
     display:flex; justify-content:space-between; align-items:flex-start; gap:8px; pointer-events:none; }
   #rideTop > * { pointer-events:auto; }
+  #rideTop { right:calc(64px + var(--sar)); }
   #topLeft { display:flex; flex-direction:column; align-items:flex-start; gap:8px; }
   #speedBox { background:rgba(0,0,0,.55); border-radius:20px; padding:0 3vmin 1.5vmin; text-align:center; line-height:1; }
   #speed { font-weight:800; font-variant-numeric:tabular-nums; letter-spacing:-0.03em; white-space:nowrap;
@@ -62,13 +63,12 @@
   #status:empty { display:none; }
   .row { display:flex; gap:8px; align-items:center; }
   #needle { width:24px; height:24px; transition:transform .6s linear; }
-  #trackBox { display:flex; flex-direction:column; align-items:flex-end; gap:8px; }
 
   /* Oben: Planen */
   #planTop { position:fixed; left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); top:calc(10px + var(--sat));
     display:flex; justify-content:space-between; align-items:flex-start; gap:8px; pointer-events:none; }
   #planTop > * { pointer-events:auto; }
-  #planPanel { padding:12px; width:min(420px, calc(100vw - 110px)); display:flex; flex-direction:column; gap:8px; }
+  #planPanel { padding:12px; width:min(420px, calc(100vw - 76px)); display:flex; flex-direction:column; gap:8px; }
   .field { display:flex; align-items:center; gap:10px; width:100%; background:rgba(255,255,255,.12); border:0;
     border-radius:10px; padding:8px 10px; text-align:left; font-size:15px; }
   .field span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -79,22 +79,33 @@
   #profileBtn { min-width:0; overflow:hidden; text-overflow:ellipsis; }
   #clearPlan { padding-left:2px; padding-right:2px; white-space:nowrap; }
   #planButtons .spacer { flex:1; }
+  /* Eingeklappt: nur eine Zeile „Start → Ziel“ */
+  #planPanel.folded { padding:6px; width:auto; max-width:min(420px, calc(100vw - 76px)); }
+  #planPanel.folded > :not(#planMini) { display:none; }
+  #planMini { gap:6px; font-size:14px; font-weight:600; background:none; padding:6px 8px; }
+  #planMini span { min-width:0; }
+  #planMini .arrow { opacity:.6; flex-shrink:0; }
+  #planMini .more { margin-left:auto; opacity:.7; flex-shrink:0; padding-left:6px; }
   .link { background:none; border:0; padding:6px 4px; font-size:14px; font-weight:600; }
   .link.danger { color:#ff8f86; }
   .dotc { display:inline-block; width:9px; height:9px; border-radius:50%; }
 
   /* Unten */
-  #bottom { position:fixed; left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); bottom:calc(4px + var(--sab));
+  #bottom { position:fixed; left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); bottom:calc(max(var(--sab), 14px) + 2px);
     display:flex; flex-direction:column; align-items:center; gap:8px; pointer-events:none; }
   #bottom > * { pointer-events:auto; }
   #bottomRow { align-self:stretch; display:flex; justify-content:space-between; align-items:flex-end; gap:8px; pointer-events:none; }
   #bottomRow > * { pointer-events:auto; }
-  #modeSwitch { display:flex; background:rgba(0,0,0,.45); border-radius:10px; padding:2px; }
-  #modeSwitch button { border:0; background:none; padding:6px 22px; border-radius:8px; font-size:14px; font-weight:600; }
-  #modeSwitch button.on { background:rgba(255,255,255,.25); }
-  #attr { font-size:11px; background:rgba(0,0,0,.5); padding:2px 8px; border-radius:999px; white-space:nowrap;
-    max-width:100%; overflow:hidden; text-overflow:ellipsis; }
-  #attr a { color:#fff; text-decoration:none; }
+  /* Quellenangabe klein in der Ecke */
+  #attr { position:fixed; right:var(--sar); bottom:0; font-size:9px; line-height:1.3; padding:1px 6px;
+    background:rgba(255,255,255,.6); color:#333; border-top-left-radius:6px; white-space:nowrap;
+    max-width:70vw; overflow:hidden; text-overflow:ellipsis; }
+  #attr a { color:#333; text-decoration:none; }
+  /* Rechts oben: Menü-Knopf und Kompass */
+  #corner { position:fixed; right:calc(10px + var(--sar)); top:calc(10px + var(--sat)); display:flex;
+    flex-direction:column; gap:8px; z-index:5; }
+  .btn.round { width:44px; height:44px; padding:0; justify-content:center; font-size:21px; position:relative; }
+  #recDot { position:absolute; top:7px; right:7px; width:8px; height:8px; border-radius:50%; background:#ff3b30; }
 
   /* Fahren: Anzeige unten links */
   #rideInfo { padding:10px; display:flex; flex-direction:column; gap:6px; }
@@ -105,7 +116,7 @@
 
   /* Planen: Übersicht unten */
   #summary { padding:12px; width:min(520px, 100%); display:flex; flex-direction:column; gap:10px;
-    max-height:calc(100dvh - 300px - var(--sat) - var(--sab)); overflow-y:auto; -webkit-overflow-scrolling:touch; }
+    max-height:calc(100dvh - 250px - var(--sat) - var(--sab)); overflow-y:auto; -webkit-overflow-scrolling:touch; }
   #summary > * { flex-shrink:0; }
   /* Flaches Querformat: Übersicht rechts neben der Eingabe statt darunter */
   @media (orientation: landscape) and (max-height: 600px) {
@@ -132,6 +143,13 @@
   .steepLegend i { width:10px; height:10px; border-radius:2px; display:inline-block; }
   /* Zeiger über Höhenprofil und Balken: zeigt den Punkt auf der Karte */
   #summary .profile, #summary .bar { cursor:crosshair; touch-action:pan-y; }
+  .hsel { position:absolute; top:0; bottom:0; background:rgba(255,255,255,.3); border:0 solid #fff;
+          border-width:0 2px; pointer-events:none; z-index:1; }
+  .selInfo { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; font-size:13px; font-weight:600;
+             padding:5px 8px; border-radius:8px; background:rgba(255,138,31,.25); }
+  .selInfo span { white-space:nowrap; }
+  .selInfo .selBtns { margin-left:auto; display:inline-flex; gap:6px; }
+  .selInfo .link { padding:0 4px; }
   .hcur { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:#fff;
           box-shadow:0 0 0 1px rgba(0,0,0,.45); pointer-events:none; z-index:1; }
   .probeInfo { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; font-size:13px; font-weight:600;
@@ -143,7 +161,6 @@
                  box-shadow:0 1px 4px rgba(0,0,0,.5); }
   .hoverMark span { margin-top:4px; padding:2px 6px; border-radius:6px; background:rgba(0,0,0,.75); color:#fff;
                     font:600 12px system-ui, sans-serif; white-space:nowrap; }
-  #rideGo { border:0; border-radius:12px; padding:11px; font-size:17px; font-weight:700; background:var(--orange); color:#0b1522; }
   .compare { display:flex; flex-direction:column; gap:3px; font-size:12px; font-variant-numeric:tabular-nums; }
   .compare button:disabled { opacity:.75; }
   .stages { display:flex; flex-direction:column; gap:2px; }
@@ -218,27 +235,23 @@
         <div id="unit">km/h</div>
         <div id="status"></div>
       </div>
-      <div class="row">
-        <button id="orient" class="btn" title="Karte einnorden oder in Fahrtrichtung drehen">
-          <svg id="needle" viewBox="0 0 26 26" aria-hidden="true">
-            <circle cx="13" cy="13" r="12" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.5"/>
-            <path d="M13 3 L17 13 L9 13 Z" fill="#ff4b3a"/><path d="M13 23 L17 13 L9 13 Z" fill="#fff"/>
-          </svg>
-          <span id="orientLabel">Norden</span>
-        </button>
-        <button class="btn styleBtn">🗺 <span class="styleName">OSM</span></button>
-      </div>
     </div>
-    <div id="trackBox">
-      <button id="gpx" class="btn orange">GPX</button>
-      <button id="rec" class="btn">● Aufnahme</button>
-      <button id="newTrack" class="btn">Neuer Track</button>
-    </div>
+  </div>
+  <!-- Rechts oben: Menü und Ausrichtung -->
+  <div id="corner">
+    <button id="burger" class="btn round" title="Menü">☰<i id="recDot" hidden></i></button>
+    <button id="orient" class="btn round" title="Norden oben">
+      <svg id="needle" viewBox="0 0 26 26" aria-hidden="true">
+        <circle cx="13" cy="13" r="12" fill="none" stroke="rgba(255,255,255,.5)" stroke-width="1.5"/>
+        <path d="M13 3 L17 13 L9 13 Z" fill="#ff4b3a"/><path d="M13 23 L17 13 L9 13 Z" fill="#fff"/>
+      </svg>
+    </button>
   </div>
 
   <!-- Planen: oben -->
   <div id="planTop" hidden>
     <div id="planPanel" class="panel">
+      <button id="planMini" class="field" hidden title="Start, Ziel und Profil ändern"></button>
       <button id="startField" class="field"><i style="color:#3ec46d">●</i><span>Meine Position</span></button>
       <button id="destField" class="field placeholder"><i>🏁</i><span>Ziel suchen …</span></button>
       <div id="planButtons">
@@ -247,9 +260,9 @@
         <button id="gpxPlan" class="btn" title="GPX laden oder speichern, Tour als Link teilen">GPX</button>
         <span class="spacer"></span>
         <button id="clearPlan" class="link danger">Löschen</button>
+        <button id="foldPlan" class="link" title="Einklappen">▴</button>
       </div>
     </div>
-    <button class="btn styleBtn">🗺 <span class="styleName">OSM</span></button>
   </div>
 
   <!-- Unten -->
@@ -259,14 +272,9 @@
       <div id="summary" class="panel" hidden></div>
       <span></span>
       <button id="recenter" class="btn" hidden>➤ Zur Position</button>
-      <button id="showTour" class="btn" hidden>🗺 Tour zeigen</button>
     </div>
-    <div id="modeSwitch">
-      <button data-mode="ride">Fahren</button>
-      <button data-mode="plan">Planen</button>
-    </div>
-    <div id="attr"></div>
   </div>
+  <div id="attr"></div>
 
   <div id="menuBack" hidden></div>
   <div id="menu" hidden></div>
@@ -406,6 +414,11 @@ map.on("load", () => {
   map.addLayer({ id: "route", type: "line", source: "route",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: { "line-color": "#7340e6", "line-opacity": 0.75, "line-width": 7 } });
+  map.addSource("sel", { type: "geojson", data: emptyLine });
+  map.addLayer({ id: "sel-casing", type: "line", source: "sel", layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#fff", "line-width": 12 } });
+  map.addLayer({ id: "sel", type: "line", source: "sel", layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#ff8a1f", "line-width": 6 } });
   map.addLayer({ id: "track", type: "line", source: "track",
     layout: { "line-cap": "round", "line-join": "round" },
     paint: { "line-color": "#ff8a1f", "line-opacity": 0.85, "line-width": 5 } });
@@ -456,7 +469,6 @@ function setStyle(id) {
   renderStyle();
 }
 function renderStyle() {
-  $$(".styleName").forEach((el) => (el.textContent = STYLES[styleId].short));
   $("attr").innerHTML = STYLES[styleId].attr;
 }
 
@@ -588,7 +600,8 @@ function onPositionError(err) {
 
 // --- Ausrichtung: Norden oben oder Fahrtrichtung oben ---
 function renderOrientation() {
-  $("orientLabel").textContent = headsUp ? "Fahrtrichtung" : "Norden";
+  $("orient").title = headsUp ? "Fahrtrichtung oben (tippen: Norden oben)" : "Norden oben (tippen: Fahrtrichtung oben)";
+  $("orient").classList.toggle("orange", headsUp);
   // Die Nadel zeigt, wo auf dem Bildschirm Norden liegt.
   $("needle").style.transform = `rotate(${-mapBearing()}deg)`;
 }
@@ -661,11 +674,9 @@ function drawTrackLine() {
   src.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: track.map((p) => [p[1], p[0]]) } });
 }
 
+/** Roter Punkt am Menü-Knopf, solange aufgezeichnet wird. */
 function renderTrackButtons() {
-  $("gpx").textContent = track.length < 2 ? "GPX" : "GPX · " + fmt1(trackDist / 1000) + " km";
-  $("gpx").disabled = track.length < 2;
-  $("rec").textContent = recording ? "● Aufnahme" : "❚❚ Pausiert";
-  $("newTrack").disabled = track.length === 0;
+  $("recDot").hidden = !recording;
 }
 
 function recordPoint(fix, alt, altAcc) {
@@ -709,11 +720,11 @@ function toGpx() {
   return out + "</trkseg>\n</trk>\n</gpx>\n";
 }
 
-$("gpx").addEventListener("click", () => {
+function saveTrackGpx() {
   if (track.length < 2) return;
   const d = new Date(track[0][2]), two = (n) => String(n).padStart(2, "0");
   saveGpx(`tacho-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}.gpx`, toGpx());
-});
+}
 
 /** GPX-Datei sichern: auf dem iPhone über das Teilen-Menü („In Dateien sichern“), sonst als Download. */
 async function saveGpx(name, text) {
@@ -730,19 +741,19 @@ async function saveGpx(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
-$("rec").addEventListener("click", () => {
+function toggleRecording() {
   recording = !recording;
   store.set("tacho.recording", recording);
   renderTrackButtons();
-});
+}
 
-$("newTrack").addEventListener("click", () => {
+function newTrack() {
   if (track.length && !confirm("Aktuellen Track löschen und neu beginnen? Vorher ggf. als GPX sichern.")) return;
   track = [];
   saveTrack();
   redrawTrack();
   renderRideInfo();
-});
+}
 
 // =====================================================================
 // Routen: Belag, Verkehr, BRouter
@@ -1430,6 +1441,7 @@ function clearPlan() {
 
 function setWaypoint(role, wp) {
   if (role === "start") plan.start = wp; else plan.dest = wp;
+  if (plan.dest) planOpen = false;   // Ziel steht: Felder einklappen, mehr Platz für die Karte
   autoFit = true;
   savePlan();
   showMarkers();
@@ -1557,9 +1569,9 @@ function fitPoints(pts, maxZoom, ifNeeded = false) {
   requestAnimationFrame(() => {
     const h = map.getContainer().clientHeight, w = map.getContainer().clientWidth;
     const box = (el) => (el && !el.hidden && el.offsetParent !== null ? el.getBoundingClientRect() : null);
-    const panel = box($("planPanel")), style = box(document.querySelector("#planTop .styleBtn"));
-    const sum = box($("summary")), tour = box($("showTour")), modes = box($("modeSwitch"));
-    const lowest = Math.min(...[tour, modes].filter(Boolean).map((q) => q.top), h);
+    const panel = box($("planPanel")), style = box($("burger"));
+    const sum = box($("summary")), attr = box($("attr"));
+    const lowest = attr ? attr.top : h;
     // Übersicht rechts (Querformat) oder unten links.
     const sumRight = sum && sum.left > w / 2, sumLow = sum && !sumRight;
     const right = sumRight ? w - sum.left + 16 : 24;
@@ -1650,8 +1662,28 @@ function openMenu(anchor, items) {
 function closeMenu() { $("menu").hidden = true; $("menuBack").hidden = true; }
 $("menuBack").addEventListener("click", closeMenu);
 
-$$(".styleBtn").forEach((btn) => btn.addEventListener("click", () => openMenu(btn,
-  Object.entries(STYLES).map(([id, s]) => ({ label: s.name, checked: id === styleId, action: () => setStyle(id) })))));
+function openStyleMenu(anchor) {
+  openMenu(anchor, [{ title: "Karte" },
+    ...Object.entries(STYLES).map(([id, s]) => ({ label: s.name, checked: id === styleId, action: () => setStyle(id) }))]);
+}
+
+/** Menü rechts oben: Fahren/Planen, Tour zeigen, Karte, Track. */
+$("burger").addEventListener("click", () => {
+  const canTour = mode === "plan" && (plan.route || planPoints().length > 1);
+  const km = track.length > 1 ? fmt1(trackDist / 1000) + " km" : "noch leer";
+  openMenu($("burger"), [
+    { label: "🚲 Fahren", checked: mode === "ride", action: () => setMode("ride") },
+    { label: "🗺 Planen", checked: mode === "plan", action: () => setMode("plan") },
+    "-",
+    ...(mode === "plan" ? [{ label: "🔍 Tour zeigen", disabled: !canTour, action: showTour }] : []),
+    { label: `🗾 Karte: ${STYLES[styleId].short} …`, action: () => setTimeout(() => openStyleMenu($("burger")), 0) },
+    "-",
+    { title: `Track (${km})` },
+    { label: recording ? "❚❚ Aufnahme anhalten" : "● Aufnahme fortsetzen", action: toggleRecording },
+    { label: "💾 Track als GPX sichern", disabled: track.length < 2, action: saveTrackGpx },
+    { label: "🗑 Neuer Track", disabled: !track.length, action: newTrack },
+  ]);
+});
 
 $("profileBtn").addEventListener("click", () => openMenu($("profileBtn"), [
   ...PROFILES.map((p) => {
@@ -1696,6 +1728,8 @@ function openSearch(role, viaAt) {
 function closeSearch() { $("search").hidden = true; $("searchInput").blur(); }
 $("searchClose").addEventListener("click", closeSearch);
 $("startField").addEventListener("click", () => openSearch("start"));
+$("planMini").addEventListener("click", () => { planOpen = true; renderPlan(); });
+$("foldPlan").addEventListener("click", () => { planOpen = false; renderPlan(); });
 $("destField").addEventListener("click", () => openSearch("dest"));
 
 $("searchInput").addEventListener("input", () => {
@@ -2009,17 +2043,104 @@ function hideHover() {
   $$("#summary .probeInfo").forEach((c) => (c.hidden = true));
 }
 
-// Finger (oder Maus) auf bzw. über Höhenprofil und Belag-/Verkehrsbalken.
-// Mit dem Finger bleibt die Stelle nach dem Loslassen stehen; mit der Maus nur beim Überfahren.
-function probeFromSummary(e) {
-  const el = e.target.closest(".profile, .bar");
-  if (!el || !plan.route) { if (e.pointerType === "mouse") hideHover(); return; }
-  const b = el.getBoundingClientRect();
-  showHover(Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * routeLength(plan.route));
+// --- Teilstrecke auswählen: im Höhenprofil (oder den Balken) drücken und seitwärts ziehen ---
+let sel = null;    // { id, from, to } in Metern ab Start
+
+/** Wert eines Routenpunkt-Feldes bei `d` Metern (linear eingepasst). */
+function fieldAt(r, d, key) {
+  const pts = r.points;
+  let lo = 0, hi = pts.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m].dist < d) lo = m; else hi = m; }
+  const a = pts[lo], b = pts[hi], t = b.dist > a.dist ? Math.min(1, Math.max(0, (d - a.dist) / (b.dist - a.dist))) : 0;
+  return a[key] == null || b[key] == null ? (a[key] ?? b[key]) : a[key] + (b[key] - a[key]) * t;
 }
-$("summary").addEventListener("pointerdown", probeFromSummary);
-$("summary").addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" || e.buttons) probeFromSummary(e); });
-$("summary").addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hideHover(); });
+
+function setSelection(from, to) {
+  if (!plan.route) return;
+  sel = { id: plan.route.id, from: Math.min(from, to), to: Math.max(from, to) };
+  renderSelection();
+}
+
+function renderSelection() {
+  const r = plan.route;
+  if (!sel || !r) return;
+  const L = routeLength(r) || 1, { from, to } = sel;
+  $$("#summary .profile, #summary .bar").forEach((el) => {
+    let band = el.querySelector(".hsel");
+    if (!band) { band = document.createElement("div"); band.className = "hsel"; el.appendChild(band); }
+    band.style.left = (from / L * 100).toFixed(2) + "%";
+    band.style.width = ((to - from) / L * 100).toFixed(2) + "%";
+  });
+  const a = pointAtDist(r, from), b = pointAtDist(r, to);
+  const line = [a, ...r.points.filter((q) => q.dist > from && q.dist < to), b].map((q) => [q.lon, q.lat]);
+  const src = map.getSource("sel");
+  if (src) src.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: line } });
+  // Werte der Auswahl: Länge, bergauf/bergab, mittlere Steigung, Fahrzeit.
+  const len = to - from, up = Math.max(0, fieldAt(r, to, "ascent") - fieldAt(r, from, "ascent"));
+  const dEle = a.ele != null && b.ele != null ? b.ele - a.ele : null;
+  const down = dEle === null ? null : Math.max(0, up - dEle);
+  const info = $("summary").querySelector(".selInfo");
+  if (info) {
+    info.innerHTML = `<span>✂ ${fmtKm(from)} – ${fmtKm(to)}</span><span>↔ ${fmtKm(len)}</span><span>↑ ${Math.round(up)} m</span>`
+      + (down !== null ? `<span>↓ ${Math.round(down)} m</span><span>⌀ ${fmt1(Math.abs(dEle / len * 100) < 0.05 ? 0 : dEle / len * 100)} %</span>` : "")
+      + `<span>⏱ ${fmtDur(r.duration * len / L)}</span>`
+      + '<span class="selBtns"><button class="link" data-sel="fit" title="Auswahl auf der Karte zeigen">🔍</button>'
+      + '<button class="link" data-sel="clear" title="Auswahl aufheben">✕</button></span>';
+    info.hidden = false;
+  }
+}
+
+function clearSelection() {
+  sel = null;
+  $$("#summary .hsel").forEach((el) => el.remove());
+  $$("#summary .selInfo").forEach((c) => (c.hidden = true));
+  const src = map.getSource && map.getSource("sel");
+  if (src) src.setData(emptyLine);
+}
+
+$("summary").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-sel]");
+  if (!b) return;
+  if (b.dataset.sel === "clear") clearSelection();
+  else if (sel && plan.route) {
+    const r = plan.route, pts = r.points.filter((q) => q.dist >= sel.from && q.dist <= sel.to);
+    fitPoints([pointAtDist(r, sel.from), ...pts, pointAtDist(r, sel.to)].map((q) => [q.lon, q.lat]), 17);
+  }
+});
+
+// Finger (oder Maus) auf bzw. über Höhenprofil und Belag-/Verkehrsbalken.
+// Tippen markiert eine Stelle (bleibt stehen); seitwärts ziehen wählt eine Teilstrecke aus;
+// mit der Maus zeigt schon das Überfahren die Stelle.
+let drag = null;   // { el, from, x, moved }
+function summaryDist(e, el) {
+  const b = el.getBoundingClientRect();
+  return Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * routeLength(plan.route);
+}
+$("summary").addEventListener("pointerdown", (e) => {
+  const el = e.target.closest(".profile, .bar");
+  if (!el || !plan.route) return;
+  const d = summaryDist(e, el);
+  drag = { el, from: d, x: e.clientX, moved: false };
+  showHover(d);
+});
+$("summary").addEventListener("pointermove", (e) => {
+  if (drag && (e.buttons || e.pointerType !== "mouse")) {
+    const d = summaryDist(e, drag.el);
+    if (!drag.moved && Math.abs(e.clientX - drag.x) > 8) drag.moved = true;
+    if (drag.moved) setSelection(drag.from, d);
+    showHover(d);
+    return;
+  }
+  if (e.pointerType !== "mouse") return;
+  const el = e.target.closest(".profile, .bar");
+  if (el && plan.route) showHover(summaryDist(e, el)); else hideHover();
+});
+addEventListener("pointerup", () => {
+  if (drag && !drag.moved) clearSelection();   // nur getippt: Auswahl aufheben, Stelle bleibt markiert
+  drag = null;
+});
+addEventListener("pointercancel", () => (drag = null));
+$("summary").addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !drag) hideHover(); });
 
 /** Kurzform einer Fehlermeldung für Listen. */
 function shortError(msg) {
@@ -2070,9 +2191,18 @@ function renderRough(sum) {
   $("calcRough").addEventListener("click", leaveRough);
 }
 
+let planOpen = !plan.dest;   // Start/Ziel aufgeklappt; mit Ziel standardmäßig eingeklappt
+
 function renderPlan() {
-  // Planen: statt „Zur Position“ die ganze geplante Tour ins Bild holen.
-  $("showTour").hidden = mode !== "plan" || (!plan.route && planPoints().length < 2);
+  // Eingeklappt: nur „Start → Ziel“ (Tipp klappt auf).
+  const folded = !planOpen && !!plan.dest;
+  $("planPanel").classList.toggle("folded", folded);
+  $("planMini").hidden = !folded;
+  $("foldPlan").hidden = !plan.dest;
+  if (folded) {
+    $("planMini").innerHTML = `<i style="color:#3ec46d">●</i><span>${esc(plan.start ? plan.start.name : "Meine Position")}</span>`
+      + `<span class="arrow">→</span><span>${esc(plan.dest.name)}</span><span class="more">▾</span>`;
+  }
   // Eingabefelder
   $("startField").querySelector("span").textContent = plan.start ? plan.start.name : "Meine Position";
   $("destField").querySelector("span").textContent = plan.dest ? plan.dest.name : "Ziel suchen …";
@@ -2109,7 +2239,7 @@ function renderPlan() {
         <button id="details" class="link">${summaryOpen ? "Weniger ▴" : "Details ▾"}</button></div>
       ${r.imported ? `<div style="font-size:13px;opacity:.85">📄 Aus GPX: ${esc(r.imported)} · Belag und Verkehr unbekannt, Fahrzeit grob (18 km/h)</div>`
         : `<div class="traffic" style="color:${lvl.color}">🚗 ${esc(lvl.name[0].toUpperCase() + lvl.name.slice(1))} · ≈ ${fmtCars(cars)}<small>grobe Schätzung</small></div>`}
-      <div class="probeInfo" hidden></div>`;
+      <div class="probeInfo" hidden></div><div class="selInfo" hidden></div>`;
     if (summaryOpen) {
       html += profileHTML(r, null, 90) + (r.segments.length ? `
         ${barHTML(r, surfaceColor)}${legendHTML(r, (s) => s.surface, (k) => SURFACES[k])}
@@ -2146,13 +2276,10 @@ function renderPlan() {
     if (plan.vias.length || distance(planPoints()[0] || plan.dest, plan.dest) > ROUGH_KM * 1000) {
       html += `<button class="link" id="toRough" style="align-self:flex-start">✎ Grobplanung bearbeiten${plan.vias.length ? ` (${plan.vias.length} Zwischenhalt${plan.vias.length > 1 ? "e" : ""})` : ""}</button>`;
     }
-    html += '<button id="rideGo">🚲 Losfahren</button>';
   }
   sum.innerHTML = html;
   const toRough = $("toRough");
   if (toRough) toRough.addEventListener("click", enterRough);
-  const go = $("rideGo");
-  if (go) go.addEventListener("click", () => setMode("ride"));
   const retry = $("retry");
   if (retry) retry.addEventListener("click", calculate);
   const details = $("details");
@@ -2171,6 +2298,7 @@ function renderPlan() {
   }));
   // Markierte Stelle nach dem Neuzeichnen wieder zeigen, solange es dieselbe Route ist.
   if (hover && plan.route && hover.id === plan.route.id) showHover(hover.dist); else hideHover();
+  if (sel && plan.route && sel.id === plan.route.id && mode === "plan") renderSelection(); else clearSelection();
 }
 
 // =====================================================================
@@ -2210,7 +2338,8 @@ function setMode(m) {
   store.set("tacho.mode", m);
   $("rideTop").hidden = m !== "ride";
   $("planTop").hidden = m !== "plan";
-  $$("#modeSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  $("orient").hidden = m !== "ride";
+  clearSelection();
   closeMenu();
   if (m === "ride") {
     setFollowing(true);
@@ -2228,12 +2357,12 @@ function setMode(m) {
   showMarkers();
   showRough(m === "plan" && plan.rough);
 }
-$$("#modeSwitch button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
 $("recenter").addEventListener("click", () => setFollowing(true));
-$("showTour").addEventListener("click", () => {
+/** Die geplante Tour (nur die gewählte Route) bildschirmfüllend zeigen. */
+function showTour() {
   if (plan.route && !plan.rough) fitPoints(plan.route.points.map((q) => [q.lon, q.lat]), 17);
   else if (planPoints().length > 1) fitPoints(planPoints().map((q) => [q.lon, q.lat]), 13);
-});
+}
 
 // =====================================================================
 // Bildschirm anlassen

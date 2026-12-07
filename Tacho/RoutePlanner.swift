@@ -41,7 +41,9 @@ final class RoutePlanner: ObservableObject {
     /// Hinweis, falls der Leitweg über openrouteservice nicht geklappt hat.
     @Published private(set) var guideWarning: String?
 
-    @Published private(set) var route: Route? { didSet { if route?.id != oldValue?.id { probe = nil } } }
+    @Published private(set) var route: Route? { didSet { if route?.id != oldValue?.id { probe = nil; selection = nil } } }
+    /// Ausgewählte Teilstrecke (Meter ab Start), im Höhenprofil per Ziehen gewählt.
+    @Published var selection: ClosedRange<Double>?
     /// Angetippte Stelle der Route (Meter ab Start): im Höhenprofil und auf der Karte markiert.
     @Published var probe: Double?
     @Published private(set) var isCalculating = false

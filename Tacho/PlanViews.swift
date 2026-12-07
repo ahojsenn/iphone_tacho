@@ -137,8 +137,51 @@ struct PlanPanel: View {
     @AppStorage(OpenRouteService.keyDefaultsName) private var orsKey = ""
     @State private var editingKey = false
     @State private var keyDraft = ""
+    /// Start/Ziel aufgeklappt; mit Ziel standardmäßig eingeklappt (eine Zeile, mehr Platz für die Karte).
+    @State private var open = false
+
+    private var folded: Bool { !open && planner.destination != nil }
 
     var body: some View {
+        Group {
+            if folded {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { open = true }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "circle.fill").foregroundStyle(.green).font(.caption2)
+                        Text(planner.start?.name ?? "Meine Position").lineLimit(1)
+                        Image(systemName: "arrow.right").font(.caption).opacity(0.6)
+                        Text(planner.destination?.name ?? "").lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption).opacity(0.7)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+            } else {
+                fullPanel
+            }
+        }
+        .onChange(of: planner.destination) { if planner.destination != nil { open = false } }
+        .alert("Schlüssel für lange Strecken", isPresented: $editingKey) {
+            TextField("API-Key", text: $keyDraft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Sichern") { orsKey = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Kostenloser Schlüssel von openrouteservice.org. Damit folgen die Zwischenpunkte langer Strecken einem Weg über Land. Leer lassen zum Entfernen.")
+        }
+        .foregroundStyle(.white)
+        .tint(.white)
+        .padding(folded ? 6 : 12)
+        .frame(maxWidth: 420, alignment: .leading)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var fullPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
             field(icon: "circle.fill", color: .green, text: planner.start?.name ?? "Meine Position", placeholder: false) {
                 onEdit(.start)
@@ -216,23 +259,17 @@ struct PlanPanel: View {
                 if planner.destination != nil || planner.start != nil {
                     Button("Löschen", role: .destructive) { planner.clear() }
                 }
+                if planner.destination != nil {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { open = false }
+                    } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .accessibilityLabel("Einklappen")
+                }
             }
             .font(.subheadline.weight(.semibold))
         }
-        .alert("Schlüssel für lange Strecken", isPresented: $editingKey) {
-            TextField("API-Key", text: $keyDraft)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("Sichern") { orsKey = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines) }
-            Button("Abbrechen", role: .cancel) {}
-        } message: {
-            Text("Kostenloser Schlüssel von openrouteservice.org. Damit folgen die Zwischenpunkte langer Strecken einem Weg über Land. Leer lassen zum Entfernen.")
-        }
-        .foregroundStyle(.white)
-        .tint(.white)
-        .padding(12)
-        .frame(maxWidth: 420)
-        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func field(icon: String, color: Color, text: String, placeholder: Bool,
@@ -257,8 +294,9 @@ struct PlanPanel: View {
 
 struct RouteSummaryPanel: View {
     @EnvironmentObject private var planner: RoutePlanner
-    let onStart: () -> Void
     let onRetry: () -> Void
+    /// Punkte auf der Karte zeigen (z. B. die ausgewählte Teilstrecke).
+    var onFocus: (([CLLocationCoordinate2D]) -> Void)? = nil
     /// Etappe antippen: auf der Karte zeigen.
     var onStage: ((Route.Stage) -> Void)? = nil
     /// Details (Höhenprofil, Legenden, Vergleich) ausgeklappt.
@@ -307,24 +345,29 @@ struct RouteSummaryPanel: View {
                 if let probe = planner.probe {
                     ProbeInfo(route: route, distance: probe)
                 }
+                if let sel = planner.selection {
+                    SelectionInfo(route: route, range: sel,
+                                  onFocus: { onFocus?(route.coordinates(in: sel)) },
+                                  onClear: { planner.selection = nil })
+                }
                 if open {
-                    ElevationProfile(route: route, position: nil, probe: planner.probe) { planner.probe = $0 }
+                    ElevationProfile(route: route, position: nil, probe: planner.probe, onProbe: { planner.probe = $0 },
+                                     selection: planner.selection, onSelect: { planner.selection = $0 })
                         .frame(height: 90)
                     SteepLegend(route: route)
                 }
                 if !route.segments.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        SurfaceBar(route: route, showLegend: open, probe: planner.probe)
-                        TrafficBar(route: route, showLegend: open, probe: planner.probe)
+                        SurfaceBar(route: route, showLegend: open, probe: planner.probe, selection: planner.selection)
+                        TrafficBar(route: route, showLegend: open, probe: planner.probe, selection: planner.selection)
                     }
                     .overlay {
-                        // Mit dem Finger über die Balken: Stelle auf der Karte zeigen.
+                        // Mit dem Finger über die Balken: Stelle auf der Karte zeigen; seitwärts ziehen wählt aus.
                         GeometryReader { geo in
                             Rectangle().fill(.clear).contentShape(Rectangle())
-                                .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                                    let f = min(max(0, g.location.x / max(geo.size.width, 1)), 1)
-                                    planner.probe = f * route.length
-                                })
+                                .gesture(ProfileDrag.gesture(length: route.length,
+                                                             toDistance: { x in min(max(0, x / max(geo.size.width, 1)), 1) * route.length },
+                                                             onProbe: { planner.probe = $0 }, onSelect: { planner.selection = $0 }))
                         }
                     }
                 }
@@ -378,15 +421,6 @@ struct RouteSummaryPanel: View {
                             .font(.subheadline.weight(.semibold))
                     }
                 }
-                Button(action: onStart) {
-                    Label("Losfahren", systemImage: "bicycle")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(Color(red: 1, green: 0.54, blue: 0.12), in: RoundedRectangle(cornerRadius: 12))
-                        .foregroundStyle(Color(red: 0.04, green: 0.08, blue: 0.13))
-                }
-                .buttonStyle(.plain)
             }
         }
         .foregroundStyle(.white)
@@ -480,6 +514,9 @@ struct ElevationProfile: View {
     /// Angetippte Stelle (Meter ab Start); mit `onProbe` lässt sie sich per Finger setzen.
     var probe: Double? = nil
     var onProbe: ((Double) -> Void)? = nil
+    /// Ausgewählte Teilstrecke; mit `onSelect` per seitlichem Ziehen wählbar.
+    var selection: ClosedRange<Double>? = nil
+    var onSelect: ((ClosedRange<Double>?) -> Void)? = nil
 
     private struct Sample: Identifiable {
         let id: Int
@@ -535,6 +572,13 @@ struct ElevationProfile: View {
                     .foregroundStyle(.white)
                     .lineStyle(StrokeStyle(lineWidth: 2))
             }
+            if let selection {
+                RectangleMark(xStart: .value("von", selection.lowerBound / 1000), xEnd: .value("bis", selection.upperBound / 1000),
+                              yStart: .value("Boden", floor), yEnd: .value("oben", hi))
+                    .foregroundStyle(.white.opacity(0.28))
+                RuleMark(x: .value("von", selection.lowerBound / 1000)).foregroundStyle(.white).lineStyle(StrokeStyle(lineWidth: 1.5))
+                RuleMark(x: .value("bis", selection.upperBound / 1000)).foregroundStyle(.white).lineStyle(StrokeStyle(lineWidth: 1.5))
+            }
             if let probe {
                 RuleMark(x: .value("Stelle", probe / 1000))
                     .foregroundStyle(.white)
@@ -545,13 +589,12 @@ struct ElevationProfile: View {
             if let onProbe {
                 GeometryReader { geo in
                     Rectangle().fill(.clear).contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { g in
-                            guard let plot = proxy.plotFrame else { return }
-                            let x = g.location.x - geo[plot].origin.x
-                            if let km: Double = proxy.value(atX: min(max(0, x), geo[plot].width)) {
-                                onProbe(min(max(0, km * 1000), route.length))
-                            }
-                        })
+                        .gesture(ProfileDrag.gesture(length: route.length, toDistance: { x in
+                            guard let plot = proxy.plotFrame else { return 0 }
+                            let px = x - geo[plot].origin.x
+                            let km: Double = proxy.value(atX: min(max(0, px), geo[plot].width)) ?? 0
+                            return min(max(0, km * 1000), route.length)
+                        }, onProbe: onProbe, onSelect: { onSelect?($0) }))
                 }
             }
         }
@@ -579,6 +622,7 @@ struct SurfaceBar: View {
     let showLegend: Bool
     /// Markierte Stelle (Meter ab Start).
     var probe: Double? = nil
+    var selection: ClosedRange<Double>? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -590,6 +634,7 @@ struct SurfaceBar: View {
                     ctx.fill(Path(CGRect(x: x0, y: 0, width: max(x1 - x0, 0.5), height: size.height)),
                              with: .color(s.surface.color))
                 }
+                drawSelection(selection, total: total, in: &ctx, size: size)
                 // Markierte Stelle als weiße Linie.
                 if let probe {
                     let x = probe / total * size.width
@@ -624,6 +669,7 @@ struct TrafficBar: View {
     let showLegend: Bool
     /// Markierte Stelle (Meter ab Start).
     var probe: Double? = nil
+    var selection: ClosedRange<Double>? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -635,6 +681,7 @@ struct TrafficBar: View {
                     ctx.fill(Path(CGRect(x: x0, y: 0, width: max(x1 - x0, 0.5), height: size.height)),
                              with: .color(TrafficLevel(carsPerMinute: s.traffic ?? 0).color))
                 }
+                drawSelection(selection, total: total, in: &ctx, size: size)
                 // Markierte Stelle als weiße Linie.
                 if let probe {
                     let x = probe / total * size.width
@@ -895,6 +942,74 @@ struct ProbeInfo: View {
         HStack(spacing: 4) {
             Image(systemName: icon).font(.caption)
             text
+        }
+    }
+}
+
+/// Ausgewählte Teilstrecke im Balken: hell überdeckt, außen abgedunkelt.
+private func drawSelection(_ sel: ClosedRange<Double>?, total: Double, in ctx: inout GraphicsContext, size: CGSize) {
+    guard let sel else { return }
+    let x0 = sel.lowerBound / total * size.width, x1 = sel.upperBound / total * size.width
+    ctx.fill(Path(CGRect(x: 0, y: 0, width: x0, height: size.height)), with: .color(.black.opacity(0.45)))
+    ctx.fill(Path(CGRect(x: x1, y: 0, width: size.width - x1, height: size.height)), with: .color(.black.opacity(0.45)))
+}
+
+/// Finger auf Höhenprofil oder Balken: Tippen markiert eine Stelle (und hebt die Auswahl auf),
+/// seitwärts Ziehen wählt die Teilstrecke zwischen Anfang und Finger aus.
+enum ProfileDrag {
+    static func gesture(length: Double, toDistance: @escaping (CGFloat) -> Double,
+                        onProbe: @escaping (Double) -> Void,
+                        onSelect: @escaping (ClosedRange<Double>?) -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { g in
+                let d = toDistance(g.location.x)
+                onProbe(d)
+                if abs(g.translation.width) > 8 {
+                    let d0 = toDistance(g.startLocation.x)
+                    onSelect(min(d0, d)...max(d0, d))
+                }
+            }
+            .onEnded { g in
+                if abs(g.translation.width) <= 8 { onSelect(nil) }
+            }
+    }
+}
+
+/// Werte der ausgewählten Teilstrecke, mit „auf der Karte zeigen“ und „aufheben“.
+struct SelectionInfo: View {
+    let route: Route
+    let range: ClosedRange<Double>
+    let onFocus: () -> Void
+    let onClear: () -> Void
+
+    var body: some View {
+        let s = route.section(range)
+        HStack(alignment: .top, spacing: 8) {
+            FlowRow {
+                item("scissors", "\(Format.km(range.lowerBound)) – \(Format.km(range.upperBound))")
+                item("arrow.left.and.right", Format.km(s.length))
+                item("arrow.up.right", "\(Int(s.up.rounded())) m")
+                if let down = s.down { item("arrow.down.right", "\(Int(down.rounded())) m") }
+                if let g = s.grade {
+                    item("angle", (abs(g) < 0.05 ? 0 : g).formatted(.number.precision(.fractionLength(1))) + " %")
+                }
+                item("clock", Format.duration(s.duration))
+            }
+            Spacer(minLength: 0)
+            Button(action: onFocus) { Image(systemName: "magnifyingglass") }
+            Button(action: onClear) { Image(systemName: "xmark") }
+        }
+        .font(.subheadline.weight(.semibold).monospacedDigit())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(red: 1, green: 0.54, blue: 0.12).opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func item(_ icon: String, _ text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).font(.caption)
+            Text(text)
         }
     }
 }

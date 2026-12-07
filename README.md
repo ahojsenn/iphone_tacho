@@ -79,6 +79,10 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
   (`?s=lat,lon,Name&v=…&z=…&p=Profil`), beim Öffnen wird die Route neu berechnet.
 - **Fahren:** eigener Zoom (Start: etwa 2 km Kartenbreite, eigenes Zoomen wird gemerkt);
   „Fahrtrichtung oben“ nutzt im Stand den Kompass.
+- **Teilstrecken:** im Höhenprofil drücken und ziehen markiert ein Stück (auch auf der Karte),
+  mit Länge, Höhenmetern, mittlerer Steigung und Fahrzeit; 🔍 zoomt hin, ✕ bzw. Tippen hebt auf.
+- **Menü ☰** (oben rechts): Fahren/Planen, Tour zeigen, Kartenstil, Track-Aufnahme und GPX.
+  Start/Ziel klappen auf eine Zeile zusammen, sobald ein Ziel feststeht.
 - **Grobplanungsseite:** https://ahojsenn.github.io/iphone_tacho/grob.html – Start, Ziel und
   Zwischenpunkte von Hand setzen, nur Luftlinien; mit geschätzter Wegstrecke, Tagen und GPX-Export.
 - **Lange Strecken:** Was der öffentliche BRouter-Server nicht in 7 s schafft, rechnet Tacho in Teilstücken

@@ -37,6 +37,8 @@ struct OSMMapView: UIViewRepresentable {
     /// Markierte Stelle der Route (aus dem Höhenprofil) und Tipp auf die Route.
     var probe: Double? = nil
     var onProbe: ((Double?) -> Void)? = nil
+    /// Ausgewählte Teilstrecke (aus dem Höhenprofil), hervorgehoben.
+    var selection: [CLLocationCoordinate2D] = []
     /// Diese Punkte ins Bild holen (z. B. eine angetippte Etappe); neue `id` = neuer Auftrag.
     var focus: FocusRequest? = nil
     /// Beim Planen: neue Routen ganz ins Bild holen.
@@ -117,6 +119,7 @@ struct OSMMapView: UIViewRepresentable {
         c.updateWaypoints(on: mapView, start: start, destination: destination)
         c.updateStages(on: mapView, ends: fitRoute ? stageEnds : [])
         c.onProbe = onProbe
+        c.updateSelection(on: mapView, coordinates: fitRoute ? selection : [])
         c.updateProbe(on: mapView, route: fitRoute ? route : nil, probe: probe)
         c.updateFocus(on: mapView, focus: fitRoute ? focus : nil, insets: fitInsets)
         c.follow(on: mapView, center: following ? center : nil, heading: heading)
@@ -386,6 +389,26 @@ struct OSMMapView: UIViewRepresentable {
             let a = ProbeAnnotation(coordinate: q.coordinate, label: label)
             mapView.addAnnotation(a)
             probeAnnotation = a
+        }
+
+        // MARK: Ausgewählte Teilstrecke
+
+        private var selectionLines: [SelectionLine] = []
+        private var selectionKey = ""
+
+        func updateSelection(on mapView: MKMapView, coordinates: [CLLocationCoordinate2D]) {
+            let key = coordinates.isEmpty ? "" : "\(coordinates.count);\(coordinates[0].latitude);\(coordinates[0].longitude);\(coordinates[coordinates.count - 1].latitude);\(coordinates[coordinates.count - 1].longitude)"
+            guard key != selectionKey else { return }
+            selectionKey = key
+            mapView.removeOverlays(selectionLines)
+            selectionLines = []
+            guard coordinates.count > 1 else { return }
+            for casing in [true, false] {
+                let line = SelectionLine(coordinates: coordinates, count: coordinates.count)
+                line.isCasing = casing
+                selectionLines.append(line)
+            }
+            mapView.addOverlays(selectionLines, level: .aboveRoads)
         }
 
         // MARK: Grobplanung
@@ -720,6 +743,14 @@ struct OSMMapView: UIViewRepresentable {
                 r.lineDashPattern = [6, 6]
                 return r
             }
+            if let line = overlay as? SelectionLine {
+                let r = MKPolylineRenderer(polyline: line)
+                r.strokeColor = line.isCasing ? .white : UIColor(red: 1, green: 0.54, blue: 0.12, alpha: 1)
+                r.lineWidth = line.isCasing ? 12 : 6
+                r.lineCap = .round
+                r.lineJoin = .round
+                return r
+            }
             if let line = overlay as? RouteLine {
                 let r = MKPolylineRenderer(polyline: line)
                 r.strokeColor = line.profile.uiColor.withAlphaComponent(line.isAlternative ? 0.6 : 0.8)
@@ -793,6 +824,11 @@ final class ViaAnnotation: NSObject, MKAnnotation {
         self.name = waypoint.name
         self.coordinate = waypoint.coordinate
     }
+}
+
+/// Ausgewählte Teilstrecke: weißer Rand (`isCasing`) und orange Linie darüber.
+final class SelectionLine: MKPolyline {
+    var isCasing = false
 }
 
 /// Gestrichelte Luftlinie Start–Ziel, solange die Route berechnet wird.

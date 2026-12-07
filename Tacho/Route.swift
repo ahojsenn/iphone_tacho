@@ -703,3 +703,43 @@ extension Route {
         return out
     }
 }
+
+extension Route {
+    /// Höhenmeter bergauf vom Start bis `d` (linear eingepasst).
+    func ascent(atDistance d: Double) -> Double {
+        guard points.count > 1 else { return 0 }
+        var lo = 0, hi = points.count - 1
+        while hi - lo > 1 {
+            let m = (lo + hi) / 2
+            if points[m].dist < d { lo = m } else { hi = m }
+        }
+        let a = points[lo], b = points[hi]
+        let t = b.dist > a.dist ? min(1, max(0, (d - a.dist) / (b.dist - a.dist))) : 0
+        return a.ascent + (b.ascent - a.ascent) * t
+    }
+
+    /// Werte einer Teilstrecke: Länge, bergauf, bergab, mittlere Steigung (%), Fahrzeit.
+    struct Section {
+        let length: Double, up: Double, down: Double?, grade: Double?, duration: Double
+    }
+
+    func section(_ r: ClosedRange<Double>) -> Section {
+        let len = max(r.upperBound - r.lowerBound, 1)
+        let up = max(0, ascent(atDistance: r.upperBound) - ascent(atDistance: r.lowerBound))
+        var down: Double?, grade: Double?
+        if let e0 = point(atDistance: r.lowerBound)?.ele, let e1 = point(atDistance: r.upperBound)?.ele {
+            down = max(0, up - (e1 - e0))
+            grade = (e1 - e0) / len * 100
+        }
+        return Section(length: len, up: up, down: down, grade: grade, duration: duration * len / max(length, 1))
+    }
+
+    /// Koordinaten der Teilstrecke, mit genauen Enden.
+    func coordinates(in r: ClosedRange<Double>) -> [CLLocationCoordinate2D] {
+        var out: [CLLocationCoordinate2D] = []
+        if let a = point(atDistance: r.lowerBound) { out.append(a.coordinate) }
+        out += points.filter { $0.dist > r.lowerBound && $0.dist < r.upperBound }.map(\.coordinate)
+        if let b = point(atDistance: r.upperBound) { out.append(b.coordinate) }
+        return out
+    }
+}
