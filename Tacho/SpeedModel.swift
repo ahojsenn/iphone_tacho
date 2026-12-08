@@ -33,6 +33,8 @@ final class SpeedModel: NSObject, ObservableObject {
 
     /// Läuft nach jedem gültigen Wert neu an und setzt bei Ablauf auf 0.
     private var staleResetTask: Task<Void, Never>?
+    /// Positionen der letzten Minute: Fahrtrichtung und Tempo, wenn das GPS ungenau ist (Zug, Auto).
+    private var recent: [CLLocation] = []
 
     init(track: TrackRecorder) {
         self.track = track
@@ -120,11 +122,17 @@ final class SpeedModel: NSObject, ObservableObject {
             updateCourse(with: loc)
             location = loc
             track.add(loc)
+            recent.append(loc)
         }
         guard let latest = locations.last else { return }
-        // Negative Werte (z. B. -1) bedeuten „ungültig“ und werden ignoriert.
+        recent.removeAll { latest.timestamp.timeIntervalSince($0.timestamp) > 60 }
+        // Negative Werte (z. B. -1) bedeuten „ungültig“: dann aus dem Weg der letzten Minute schätzen.
         if latest.speed >= 0 {
             speedKmh = latest.speed * 3.6
+            scheduleStaleReset()
+        } else if let old = recent.first(where: { latest.timestamp.timeIntervalSince($0.timestamp) >= 10 }) {
+            let d = latest.distance(from: old), dt = latest.timestamp.timeIntervalSince(old.timestamp)
+            speedKmh = d > 1.5 * max(latest.horizontalAccuracy, old.horizontalAccuracy) ? d / dt * 3.6 : 0
             scheduleStaleReset()
         }
     }
@@ -133,9 +141,17 @@ final class SpeedModel: NSObject, ObservableObject {
     private func updateCourse(with loc: CLLocation) {
         if loc.course >= 0, loc.speed > 1 {
             course = loc.course
-        } else if let prev = location,
-                  loc.distance(from: prev) > max(loc.horizontalAccuracy, 5) {
-            course = Self.bearing(from: prev.coordinate, to: loc.coordinate)
+            return
+        }
+        // Vom jüngsten früheren Punkt der letzten Minute, der deutlich weiter weg ist als die
+        // Messungenauigkeit (im Zug ist das GPS oft ±50 m und mehr).
+        let need = max(2 * loc.horizontalAccuracy, 30)
+        for prev in recent.reversed() {
+            guard loc.timestamp.timeIntervalSince(prev.timestamp) <= 60 else { break }
+            if loc.distance(from: prev) > need + prev.horizontalAccuracy {
+                course = Self.bearing(from: prev.coordinate, to: loc.coordinate)
+                return
+            }
         }
     }
 

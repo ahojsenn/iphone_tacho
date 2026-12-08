@@ -466,7 +466,7 @@ struct RideInfoPanel: View {
             if let route = planner.route, let loc = speedModel.location,
                let pos = route.locate(loc.coordinate) {
                 if pos.offRoute > 60 {
-                    Label("Abseits der Route (\(Int(pos.offRoute)) m)", systemImage: "arrow.triangle.turn.up.right.diamond")
+                    Label("Abseits der Route (\(pos.offRoute < 1000 ? "\(Int(pos.offRoute)) m" : Format.km(pos.offRoute)))", systemImage: "arrow.triangle.turn.up.right.diamond")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color(red: 1, green: 0.85, blue: 0.69))
                 } else {
@@ -602,12 +602,12 @@ struct ElevationProfile: View {
         .chartYScale(domain: floor...hi)
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) { v in
-                AxisValueLabel { if let km = v.as(Double.self) { Text("\(km, specifier: "%.0f") km") } }
+                AxisValueLabel { if let km = v.as(Double.self) { Text("\(km, specifier: km == km.rounded() ? "%.0f" : "%.1f") km") } }
                     .foregroundStyle(.white.opacity(0.7))
             }
         }
         .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { v in
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 2)) { v in
                 AxisGridLine().foregroundStyle(.white.opacity(0.15))
                 AxisValueLabel { if let m = v.as(Double.self) { Text("\(Int(m)) m") } }
                     .foregroundStyle(.white.opacity(0.7))

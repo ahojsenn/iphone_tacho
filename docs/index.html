@@ -505,18 +505,22 @@ map.on("zoomend", (e) => {
 });
 
 let firstCamera = true;
+let lastBearing = 0;          // zuletzt gezeigte Drehung der Karte
 /** Drehung der Karte: Norden oben, oder Fahrtrichtung oben (im Stand die Kompassrichtung). */
 function mapBearing() {
   if (mode !== "ride" || !headsUp) return 0;
+  // In Fahrt nie den Kompass: in Zug, Auto oder am Lenker mit Metall zeigt er oft daneben.
+  // Fehlt die Fahrtrichtung kurz, bleibt die letzte stehen.
   const moving = lastSpeed > 1.5;
-  if (moving && heading !== null) return heading;
+  if (moving) return heading ?? lastBearing;
   return compass ?? heading ?? 0;
 }
 
 /** Kamera auf die eigene Position (mit Drehung). */
 function follow(force) {
   if (!following || !lastFix || mode !== "ride") return;
-  const opts = { center: [lastFix.lon, lastFix.lat], bearing: mapBearing(), padding: followPadding() };
+  lastBearing = mapBearing();
+  const opts = { center: [lastFix.lon, lastFix.lat], bearing: lastBearing, padding: followPadding() };
   // Beim (Wieder-)Einschalten des Folgens die Zoomstufe zum Fahren herstellen.
   if (needZoom) { opts.zoom = rideZoomAt(lastFix.lat); needZoom = false; }
   if (firstCamera || force === "jump") { map.jumpTo(opts); firstCamera = false; }
@@ -538,6 +542,8 @@ let staleTimer = null;
 let lastFix = null;           // letzte Position
 let prevFix = null;           // Position vor ≥ 1 s, für die Ersatzrechnung
 let heading = null;           // Fahrtrichtung in Grad, bleibt im Stand erhalten
+let headingAt = 0;            // wann `heading` zuletzt bestimmt wurde
+const recentFixes = [];       // Positionen der letzten Minute (für die Fahrtrichtung bei ungenauem GPS)
 let lastSpeed = 0;            // m/s
 let compass = null;           // Kompass: wohin die Oberkante des Bildschirms zeigt (Grad), falls verfügbar
 let altitude = null;
@@ -559,19 +565,35 @@ function onPosition(pos) {
   if (typeof c.speed === "number" && c.speed >= 0) {
     // Normalfall: Das Gerät liefert die Geschwindigkeit. Negative Werte sind ungültig.
     acceptSpeed(c.speed);
-  } else if (c.speed == null && prevFix) {
-    // Ersatz, wenn der Browser keine Geschwindigkeit liefert (z. B. am Desktop):
-    // aus Strecke und Zeit berechnen; Bewegungen innerhalb der Messungenauigkeit gelten als Stillstand.
+  } else if (prevFix) {
+    // Ersatz, wenn keine Geschwindigkeit kommt (Desktop; iPhone im Zug liefert oft -1):
+    // aus Strecke und Zeit; über die letzte Minute, damit ungenaues GPS nicht als Stillstand gilt.
     const dt = (fix.t - prevFix.t) / 1000;
     if (dt >= 1) {
       const d = distance(prevFix, fix);
-      acceptSpeed(d > Math.max(fix.acc, prevFix.acc) ? d / dt : 0);
+      if (d > Math.max(fix.acc, prevFix.acc)) acceptSpeed(d / dt);
+      else {
+        const old = recentFixes.find((q) => fix.t - q.t >= 10000);
+        const dd = old ? distance(old, fix) : 0;
+        acceptSpeed(old && dd > Math.max(fix.acc, old.acc) * 1.5 ? dd / ((fix.t - old.t) / 1000) : 0);
+      }
     }
   }
 
   // Fahrtrichtung: vom Gerät nur in Fahrt verlässlich, sonst aus den Positionen.
-  if (typeof c.heading === "number" && !isNaN(c.heading) && c.speed > 1) heading = c.heading;
-  else if (prevFix && distance(prevFix, fix) > Math.max(fix.acc, 5)) heading = bearing(prevFix, fix);
+  if (typeof c.heading === "number" && !isNaN(c.heading) && c.heading >= 0 && c.speed > 1) { heading = c.heading; headingAt = fix.t; }
+  else {
+    // Aus dem Weg der letzten Minute: vom jüngsten früheren Punkt, der deutlich weiter weg ist als
+    // die Messungenauigkeit (im Zug oder Auto ist das GPS oft ±50 m und mehr).
+    const need = Math.max(2 * fix.acc, 30);
+    for (let i = recentFixes.length - 1; i >= 0; i--) {
+      const q = recentFixes[i];
+      if (fix.t - q.t > 60000) break;
+      if (distance(q, fix) > need + q.acc) { heading = bearing(q, fix); headingAt = fix.t; break; }
+    }
+  }
+  recentFixes.push(fix);
+  while (recentFixes.length && fix.t - recentFixes[0].t > 60000) recentFixes.shift();
   if (!prevFix || fix.t - prevFix.t >= 1000) prevFix = fix;
   lastFix = fix;
   altitude = typeof c.altitude === "number" && (c.altitudeAccuracy == null || c.altitudeAccuracy <= 30) ? c.altitude : null;
@@ -661,7 +683,8 @@ $("orient").addEventListener("click", () => {
   store.set("tacho.headsUp", headsUp);
   if (headsUp) startCompass();
   renderOrientation();
-  follow();
+  // Fahrtrichtung oben dreht nur, wenn die Karte der Position folgt.
+  if (headsUp && !following) setFollowing(true); else follow();
 });
 
 // --- Kompass: damit „Fahrtrichtung oben“ auch im Stand sofort dreht ---
@@ -2366,7 +2389,7 @@ function renderRideInfo() {
   if (r && lastFix) {
     const pos = locate(r, lastFix);
     if (pos.off > 60) {
-      html += `<div class="line warn">↪ Abseits der Route (${Math.round(pos.off)} m)</div>`;
+      html += `<div class="line warn">↪ Abseits der Route (${pos.off < 1000 ? Math.round(pos.off) + " m" : fmtKm(pos.off)})</div>`;
     } else {
       const seg = segmentAt(r, pos.dist), surf = SURFACES[seg ? seg.surface : "unknown"];
       html += `<div class="line"><span>noch ${fmtKm(routeLength(r) - pos.dist)}</span>

@@ -36,7 +36,8 @@ struct ContentView: View {
     /// Drehung der Karte: Norden oben, oder Fahrtrichtung oben (im Stand die Kompassrichtung).
     private var mapHeading: CLLocationDirection {
         guard mode == .ride && headsUp else { return 0 }
-        if speedModel.speedKmh > 5, let c = speedModel.course { return c }
+        // In Fahrt nie den Kompass: in Zug, Auto oder am Lenker zeigt er oft daneben.
+        if speedModel.speedKmh > 5 { return speedModel.course ?? 0 }
         return speedModel.compass ?? speedModel.course ?? 0
     }
 
@@ -346,6 +347,8 @@ struct ContentView: View {
     private var orientationButton: some View {
         Button {
             headsUp.toggle()
+            // Fahrtrichtung oben dreht nur, wenn die Karte der Position folgt.
+            if headsUp { following = true }
         } label: {
             Image(systemName: "location.north.circle.fill")
                 .font(.title2)
