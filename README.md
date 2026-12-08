@@ -81,6 +81,10 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
   „Fahrtrichtung oben“ nutzt im Stand den Kompass.
 - **Teilstrecken:** im Höhenprofil drücken und ziehen markiert ein Stück (auch auf der Karte),
   mit Länge, Höhenmetern, mittlerer Steigung und Fahrzeit; 🔍 zoomt hin, ✕ bzw. Tippen hebt auf.
+- **Kartenkacheln** bleiben auf dem Gerät gespeichert (App: bis 500 MB, Web: Service Worker `sw.js`,
+  etwa 6000 Kacheln), älter als 30 Tage werden im Hintergrund erneuert; ohne Netz zeigt die Karte das
+  Gespeicherte. Beim Fahren werden die Kacheln der nächsten ~3 km vorausgeladen (entlang der Route,
+  sonst geradeaus), bewusst wenige wegen der OSM-Nutzungsregeln. Die Web-App öffnet sich auch offline.
 - **Menü ☰** (oben rechts): Fahren/Planen, Tour zeigen, Kartenstil, Track-Aufnahme und GPX.
   Start/Ziel klappen auf eine Zeile zusammen, sobald ein Ziel feststeht.
 - **Grobplanungsseite:** https://ahojsenn.github.io/iphone_tacho/grob.html – Start, Ziel und

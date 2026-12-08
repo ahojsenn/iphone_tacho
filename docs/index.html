@@ -587,6 +587,57 @@ function onPosition(pos) {
   renderOrientation();
   follow();
   renderRideInfo();
+  prefetchAhead();
+}
+
+// =====================================================================
+// Kacheln vorausladen: beim Fahren die nächsten ~3 km (entlang der Route, sonst geradeaus).
+// Bewusst wenige Kacheln (OSM-Regeln); der Service Worker (sw.js) hebt sie auf.
+// =====================================================================
+const tileFetched = new Set();
+let prefetchAt = null;
+
+function prefetchAhead() {
+  if (mode !== "ride" || !lastFix || !following) return;
+  if (prefetchAt && distance(prefetchAt, lastFix) < 150) return;
+  prefetchAt = lastFix;
+  const s = STYLES[styleId];
+  const z = Math.min(s.maxzoom, Math.round(map.getZoom() + 1));   // 256er-Kacheln: eine Stufe feiner als die Karte
+  if (z < 10) return;
+  // Punkte voraus: auf der Route, wenn man auf ihr ist; sonst in Fahrtrichtung.
+  const ahead = [], r = plan.route;
+  const pos = r && !plan.rough ? locate(r, lastFix) : null;
+  if (pos && pos.off < 100) {
+    for (let d = 250; d <= 3000; d += 250) ahead.push(pointAtDist(r, pos.dist + d));
+  } else if (heading !== null && lastSpeed > 1.5) {
+    for (let d = 250; d <= 2000; d += 250) ahead.push(destination(lastFix, heading, d));
+  }
+  const n = 2 ** z, urls = [];
+  for (const p of ahead) {
+    const x = Math.floor((p.lon + 180) / 360 * n);
+    const la = p.lat * Math.PI / 180;
+    const y = Math.floor((1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2 * n);
+    // Kachel des Punkts und ihre Nachbarn (die Karte ist mehrere Kacheln breit).
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      const url = s.url.replace("{z}", z).replace("{x}", (x + dx + n) % n).replace("{y}", y + dy);
+      if (!tileFetched.has(url)) { tileFetched.add(url); urls.push(url); }
+    }
+  }
+  // Höchstens 60 neue, nacheinander (nicht alle auf einmal).
+  (async () => {
+    for (const url of urls.slice(0, 60)) {
+      try { await fetch(url, { mode: "cors", credentials: "omit" }); } catch (e) { tileFetched.delete(url); return; }
+    }
+  })();
+  if (tileFetched.size > 5000) tileFetched.clear();
+}
+
+/** Punkt in `m` Metern Entfernung in Richtung `deg`. */
+function destination(p, deg, m) {
+  const R = 6371000, b = deg * Math.PI / 180, la = p.lat * Math.PI / 180, lo = p.lon * Math.PI / 180, d = m / R;
+  const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b));
+  const lo2 = lo + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+  return { lat: la2 * 180 / Math.PI, lon: lo2 * 180 / Math.PI };
 }
 
 function onPositionError(err) {
@@ -2418,6 +2469,11 @@ $("go").addEventListener("click", () => {
   navigator.geolocation.watchPosition(onPosition, onPositionError, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
 });
 if (DEMO) $("go").textContent = "Demo starten";
+
+// Kacheln und Seite im Gerät speichern (schneller, weniger Daten, Karte auch ohne Netz).
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
 
 renderStyle();
 renderTrackButtons();

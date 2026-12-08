@@ -122,6 +122,7 @@ struct OSMMapView: UIViewRepresentable {
         c.updateSelection(on: mapView, coordinates: fitRoute ? selection : [])
         c.updateProbe(on: mapView, route: fitRoute ? route : nil, probe: probe)
         c.updateFocus(on: mapView, focus: fitRoute ? focus : nil, insets: fitInsets)
+        c.aheadRoute = fitRoute ? nil : route
         c.follow(on: mapView, center: following ? center : nil, heading: heading)
     }
 
@@ -181,6 +182,44 @@ struct OSMMapView: UIViewRepresentable {
             lastHeading = heading
             let camera = MKMapCamera(lookingAtCenter: center, fromDistance: distance, pitch: 0, heading: heading)
             mapView.setCamera(camera, animated: !first)
+            prefetchAhead(mapView, center: center)
+        }
+
+        // MARK: Vorausladen
+
+        /// Route, auf der beim Fahren vorausgeladen wird.
+        var aheadRoute: Route?
+        private var prefetchedAt: CLLocation?
+
+        /// Beim Fahren alle 150 m die Kacheln der nächsten ~3 km laden: entlang der Route, wenn man
+        /// auf ihr ist, sonst geradeaus in Bewegungsrichtung. So ist die Karte da, bevor man hinkommt,
+        /// auch wenn das Netz unterwegs kurz weg ist.
+        private func prefetchAhead(_ mapView: MKMapView, center: CLLocationCoordinate2D) {
+            guard let style, mapView.bounds.width > 0, mapView.visibleMapRect.size.width > 0 else { return }
+            let here = CLLocation(latitude: center.latitude, longitude: center.longitude)
+            let last = prefetchedAt
+            if let last, here.distance(from: last) < 150 { return }
+            prefetchedAt = here
+            let zoomScale = Double(mapView.bounds.width) / mapView.visibleMapRect.size.width
+            let z = TileLoader.zoomLevel(zoomScale: zoomScale, style: style)
+            guard z >= 10 else { return }
+            var ahead: [CLLocationCoordinate2D] = []
+            if let route = aheadRoute, let pos = route.locate(center), pos.offRoute < 100 {
+                for d in stride(from: 250.0, through: 3000, by: 250) {
+                    if let q = route.point(atDistance: pos.distance + d) { ahead.append(q.coordinate) }
+                }
+            } else if let last {
+                // Richtung aus der letzten Strecke (nicht der Kompass: der zeigt im Stand irgendwohin).
+                let a = MKMapPoint(last.coordinate), b = MKMapPoint(center)
+                let len = hypot(b.x - a.x, b.y - a.y)
+                guard len > 0 else { return }
+                let perMeter = MKMapPointsPerMeterAtLatitude(center.latitude)
+                for d in stride(from: 250.0, through: 2000, by: 250) {
+                    let k = d * perMeter / len
+                    ahead.append(MKMapPoint(x: b.x + (b.x - a.x) * k, y: b.y + (b.y - a.y) * k).coordinate)
+                }
+            }
+            TileLoader.shared.prefetch(style, along: ahead, z: z)
         }
 
         /// Breite der Karte in Metern, quer durch die Mitte.
