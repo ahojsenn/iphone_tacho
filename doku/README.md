@@ -1,0 +1,45 @@
+# Projektdokumentation Tacho
+
+Tacho ist ein Fahrrad-Tacho für iPhone und Browser: Er zeigt die Geschwindigkeit auf einer
+OpenStreetMap-Karte, zeichnet Tracks auf und plant Radrouten mit BRouter. Diese Dokumentation hält fest,
+wofür die App da ist, was sie können soll, welche Entscheidungen getroffen wurden und was noch offen ist.
+
+Die Bedienung und den Aufbau des Codes beschreibt das [README im Hauptverzeichnis](../README.md).
+Die veröffentlichte Web-App liegt in [`docs/`](../docs/) und ist nicht Teil dieser Dokumentation.
+
+## Inhalt
+
+| Datei / Ordner | Inhalt |
+|---|---|
+| [vision.md](vision.md) | Zweck der App, Zielgruppe, Abgrenzung |
+| [anforderungen/](anforderungen/) | Anforderungen, je eine Datei (A-NNN) |
+| [entscheidungen/](entscheidungen/) | Entscheidungen, je eine Datei (E-NNN) |
+| [aenderungen.md](aenderungen.md) | Änderungsprotokoll, neueste Einträge oben |
+| [offene-fragen.md](offene-fragen.md) | Offene Fragen und Risiken |
+
+## Anforderungen
+
+| ID | Titel | Priorität | Status |
+|---|---|---|---|
+| [A-001](anforderungen/A-001-eigenes-profil.md) | Eigenes BRouter-Profil | mittel | offen |
+| [A-002](anforderungen/A-002-eigener-server.md) | Eigener BRouter-Server | mittel | offen |
+| [A-003](anforderungen/A-003-zugriffsschutz.md) | Zugriffsschutz für den eigenen Server | hoch | offen |
+
+Neue Anforderungen entstehen aus der [Vorlage](anforderungen/_vorlage.md).
+
+## Entscheidungen
+
+| ID | Titel | Status |
+|---|---|---|
+| [E-001](entscheidungen/E-001-eigener-brouter-server.md) | Eigener BRouter-Server ja oder nein | offen |
+| [E-002](entscheidungen/E-002-lizenz-brouter.md) | Lizenz des BRouter-Codes | offen, zu prüfen |
+
+Neue Entscheidungen entstehen aus der [Vorlage](entscheidungen/_vorlage.md).
+
+## Regeln für diese Dokumentation
+
+- Das Repository ist öffentlich. Keine Serveradressen eigener Server, keine API-Schlüssel,
+  keine Zugangsdaten und keine persönlichen Gesundheitsdaten (etwa Körpergewicht, Puls, Leistungswerte
+  einer bestimmten Person) eintragen.
+- Dateien sind Markdown auf Deutsch und verlinken einander mit relativen Pfaden.
+- IDs werden fortlaufend vergeben und nicht wiederverwendet, auch nicht für verworfene Einträge.

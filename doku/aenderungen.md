@@ -1,0 +1,34 @@
+# Änderungsprotokoll
+
+Neueste Einträge oben. Jeder Eintrag nennt Datum, Kurzbeschreibung und, falls vorhanden, betroffene
+Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-Historie übernommen.
+
+## 2026-12-13
+
+- Projektdokumentation unter `doku/` angelegt: Vision, Vorlagen, Anforderungen
+  [A-001](anforderungen/A-001-eigenes-profil.md) bis [A-003](anforderungen/A-003-zugriffsschutz.md),
+  Entscheidungen [E-001](entscheidungen/E-001-eigener-brouter-server.md) und
+  [E-002](entscheidungen/E-002-lizenz-brouter.md), offene Fragen.
+
+## 2026-12-08
+
+- Kartenkacheln dauerhaft speichern, offline nutzbar, beim Fahren vorausladen.
+- Fahrtrichtung bei ungenauem GPS (etwa im Zug); Kompass-Knopf folgt wieder der Position.
+
+## 2026-12-07
+
+- Planung: Route bildschirmfüllend, Steigungen im Höhenprofil, Werte an der markierten Stelle.
+- Tour als Link teilen, Fahr-Zoom etwa 2 km, Kompass für „Fahrtrichtung oben“.
+- Teilstrecken im Höhenprofil, Menü ☰, Start/Ziel einklappbar.
+- GPX laden und speichern, „Tour zeigen“, abschnittsweise Neuberechnung, Höhenprofil ↔ Karte.
+
+## 2026-12-06
+
+- Native App: Fahren/Planen, Track, Routen mit BRouter, Verkehrsprognose.
+- Web-App auf den Stand der App gebracht; Deploy-Skripte für iOS.
+- Lange Strecken: Teilstücke, Etappen, Vergleichsrouten, Grobplanung mit Zwischenhalten.
+
+## 2026-12-05
+
+- Erste Fassung: SwiftUI-App mit OSM-Karte, Xcode-Projekt, App-Icon, MIT-Lizenz.
+- Web-App über GitHub Pages veröffentlicht; Screenshots im README.

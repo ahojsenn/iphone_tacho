@@ -135,6 +135,11 @@ Auf Geräten mit Firmenprofil (MDM) kann iOS den Start selbst signierter Apps ve
 - **Belag:** aus den OSM-Angaben `surface`, `highway` und `tracktype` der Route. Ohne Route keine Anzeige.
 - **Höhenmeter:** geglättet (Schwelle 3 m bei Routen, 5 m bei der GPS-Höhe des Tracks).
 
+## Projektdokumentation
+
+Vision, Anforderungen, Entscheidungen, Änderungsprotokoll und offene Fragen: siehe
+[doku/README.md](doku/README.md).
+
 ## Lizenz
 
 MIT, siehe [LICENSE](LICENSE). Die Kartendaten stammen von OpenStreetMap und stehen unter der
