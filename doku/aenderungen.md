@@ -5,6 +5,12 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-13
 
+- Lizenz von BRouter geklärt: [E-002](entscheidungen/E-002-lizenz-brouter.md) entschieden
+  (MIT ab Version 1.5.0, nur solche Versionen verwenden); offene Frage als geklärt markiert.
+- [A-001](anforderungen/A-001-eigenes-profil.md) präzisiert: Profilwerte werden lokal gespeichert,
+  aber bei jeder Routenberechnung an den gewählten BRouter-Server übertragen; die App weist darauf hin.
+- [A-002](anforderungen/A-002-eigener-server.md) präzisiert: Freigabe für andere Nutzer erst mit
+  [A-003](anforderungen/A-003-zugriffsschutz.md).
 - Projektdokumentation unter `doku/` angelegt: Vision, Vorlagen, Anforderungen
   [A-001](anforderungen/A-001-eigenes-profil.md) bis [A-003](anforderungen/A-003-zugriffsschutz.md),
   Entscheidungen [E-001](entscheidungen/E-001-eigener-brouter-server.md) und

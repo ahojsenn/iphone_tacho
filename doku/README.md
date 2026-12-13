@@ -32,7 +32,7 @@ Neue Anforderungen entstehen aus der [Vorlage](anforderungen/_vorlage.md).
 | ID | Titel | Status |
 |---|---|---|
 | [E-001](entscheidungen/E-001-eigener-brouter-server.md) | Eigener BRouter-Server ja oder nein | offen |
-| [E-002](entscheidungen/E-002-lizenz-brouter.md) | Lizenz des BRouter-Codes | offen, zu prüfen |
+| [E-002](entscheidungen/E-002-lizenz-brouter.md) | Lizenz des BRouter-Codes | entschieden: MIT ab Version 1.5.0 |
 
 Neue Entscheidungen entstehen aus der [Vorlage](entscheidungen/_vorlage.md).
 
