@@ -6,3 +6,8 @@ xcuserdata/
 DerivedData/
 *.xcuserstate
 build/
+
+# Tests
+build/
+node_modules/
+*.xcresult

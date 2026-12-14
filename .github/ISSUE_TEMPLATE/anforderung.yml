@@ -1,0 +1,41 @@
+name: Anforderung
+description: Neue Funktion oder Änderung, die Tacho können soll
+title: "A-NNN: "
+labels: ["anforderung"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Eine Karte ist bereit für die Entwicklung, wenn sie die
+        [Definition of Ready](https://github.com/ahojsenn/iphone_tacho/blob/main/doku/arbeitsweise.md#definition-of-ready) erfüllt.
+        Das Repository ist öffentlich: keine Serveradressen, Schlüssel, Zugangsdaten oder persönlichen Gesundheitsdaten eintragen.
+  - type: textarea
+    id: nutzen
+    attributes:
+      label: Nutzen
+      description: Ein Satz, warum die Anforderung nötig ist.
+      placeholder: "Damit … kann ich …"
+    validations:
+      required: true
+  - type: textarea
+    id: akzeptanzkriterien
+    attributes:
+      label: Akzeptanzkriterien
+      description: Prüfbare Kriterien als Checkliste. Aus jedem Kriterium muss sich mindestens ein automatischer Test ableiten lassen.
+      value: |
+        - [ ] 
+        - [ ] 
+    validations:
+      required: true
+  - type: input
+    id: anforderung
+    attributes:
+      label: Verweis auf die Anforderung
+      description: A-NNN mit Link auf die Datei in doku/anforderungen/, falls vorhanden.
+      placeholder: "A-001: https://github.com/ahojsenn/iphone_tacho/blob/main/doku/anforderungen/A-001-eigenes-profil.md"
+  - type: textarea
+    id: offene-fragen
+    attributes:
+      label: Offene Fragen und Abhängigkeiten
+      description: Was ist noch unklar, worauf wartet die Karte? Leer lassen oder „keine“, wenn alles geklärt ist.
+      placeholder: keine

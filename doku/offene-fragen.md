@@ -6,8 +6,8 @@ Erledigte Fragen werden nicht gelöscht, sondern mit Datum und Verweis auf die E
 
 - **Frage:** Steht der BRouter-Code unter MIT oder GPLv3? Die Quellen widersprechen sich.
 - **Risiko:** Lizenzverstoß bei Weitergabe der App oder eines veränderten Servers.
-- **Nächster Schritt:** Prüfung nach [E-002](entscheidungen/E-002-lizenz-brouter.md).
-- **Status:** offen
+- **Ergebnis:** Seit Version 1.5.0 (30.06.2019) MIT, ältere Versionen GPLv3. Tacho verwendet nur BRouter ab 1.5.0.
+- **Status:** geklärt am 2026-12-13, siehe [E-002](entscheidungen/E-002-lizenz-brouter.md)
 
 ## Regeln für OSM-Kacheln
 
