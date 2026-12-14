@@ -12,6 +12,7 @@ Die veröffentlichte Web-App liegt in [`docs/`](../docs/) und ist nicht Teil die
 | Datei / Ordner | Inhalt |
 |---|---|
 | [vision.md](vision.md) | Zweck der App, Zielgruppe, Abgrenzung |
+| [arbeitsweise.md](arbeitsweise.md) | Ablauf vom Backlog bis Fertig, Definition of Ready und Done, Tests |
 | [anforderungen/](anforderungen/) | Anforderungen, je eine Datei (A-NNN) |
 | [entscheidungen/](entscheidungen/) | Entscheidungen, je eine Datei (E-NNN) |
 | [aenderungen.md](aenderungen.md) | Änderungsprotokoll, neueste Einträge oben |

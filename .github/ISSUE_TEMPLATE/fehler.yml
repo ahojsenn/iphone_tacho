@@ -1,0 +1,48 @@
+name: Fehler
+description: Etwas funktioniert nicht wie erwartet
+title: "Fehler: "
+labels: ["fehler"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Das Repository ist öffentlich: keine Serveradressen, Schlüssel, Zugangsdaten oder genauen Wohnorte
+        (etwa in Routen-Links oder GPX-Dateien) eintragen.
+  - type: dropdown
+    id: geraet
+    attributes:
+      label: Gerät
+      options:
+        - iOS-App
+        - Web-App
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version und Umgebung
+      description: Etwa iOS-Version und Gerät, oder Browser und Betriebssystem.
+      placeholder: "iOS 26.1, iPad Pro / Safari 26 auf iPhone"
+  - type: textarea
+    id: schritte
+    attributes:
+      label: Schritte zum Nachstellen
+      value: |
+        1. 
+        2. 
+        3. 
+    validations:
+      required: true
+  - type: textarea
+    id: erwartet
+    attributes:
+      label: Erwartetes Verhalten
+    validations:
+      required: true
+  - type: textarea
+    id: tatsaechlich
+    attributes:
+      label: Tatsächliches Verhalten
+      description: Gern mit Bildschirmfoto.
+    validations:
+      required: true

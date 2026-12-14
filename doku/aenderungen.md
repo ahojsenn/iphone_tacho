@@ -3,6 +3,15 @@
 Neueste Einträge oben. Jeder Eintrag nennt Datum, Kurzbeschreibung und, falls vorhanden, betroffene
 Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-Historie übernommen.
 
+## 2026-12-14
+
+- Arbeitsweise festgelegt: [arbeitsweise.md](arbeitsweise.md) mit Ablauf (Backlog bis Fertig),
+  Definition of Ready und Definition of Done.
+- Issue-Vorlagen „Anforderung“ und „Fehler“, Vorlage für Pull Requests, leere Issues abgeschaltet.
+- Test-Pipeline in GitHub Actions: Job `web` (Logik der Web-App mit `node:test`, ohne Build von `docs/`)
+  und Job `ios` (Test-Target `TachoTests` mit Swift Testing, Code Coverage, nur bei Änderungen am
+  Swift-Code oder Xcode-Projekt); Schwellenwerte für die Testabdeckung in arbeitsweise.md.
+
 ## 2026-12-13
 
 - Lizenz von BRouter geklärt: [E-002](entscheidungen/E-002-lizenz-brouter.md) entschieden
