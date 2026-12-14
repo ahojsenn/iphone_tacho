@@ -6,15 +6,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 MIN="${1:?Mindestabdeckung in Prozent angeben}"
-OUT="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tacho-ios"
+OUT="${TACHO_IOS_OUT:-$PWD/build/ios}"   # DerivedData, Testergebnisse; build/ ist in .gitignore
 RESULT="$OUT/Tests.xcresult"
 rm -rf "$OUT"; mkdir -p "$OUT"
 
 # Erstes verfügbares iPhone mit der neuesten iOS-Version wählen.
 SIM=$(xcrun simctl list devices available -j | python3 -c '
-import json, sys
+import json, re, sys
 devs = json.load(sys.stdin)["devices"]
-ios = sorted((k for k in devs if ".iOS-" in k), key=lambda k: [int(x) for x in k.split(".iOS-")[1].split("-")], reverse=True)
+# Nur allgemeine Laufzeiten wie ...SimRuntime.iOS-27-2, keine gerätespezifischen (iOS-27-2-iPhone19-4).
+ver = {k: [int(x) for x in m.group(1).split("-")] for k in devs if (m := re.search(r"\.iOS-(\d+(?:-\d+)*)$", k))}
+ios = sorted(ver, key=ver.get, reverse=True)
 for k in ios:
     for d in devs[k]:
         if d["name"].startswith("iPhone"):

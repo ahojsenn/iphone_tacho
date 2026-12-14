@@ -11,6 +11,9 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 - Test-Pipeline in GitHub Actions: Job `web` (Logik der Web-App mit `node:test`, ohne Build von `docs/`)
   und Job `ios` (Test-Target `TachoTests` mit Swift Testing, Code Coverage, nur bei Änderungen am
   Swift-Code oder Xcode-Projekt); Schwellenwerte für die Testabdeckung in arbeitsweise.md.
+- iOS-Tests auf eigenem Runner (`macbook-tacho`) statt auf gehosteten macOS-Runnern, nur für eigene
+  Änderungen aus diesem Repository; Ausweichweg über gehostete Runner per `workflow_dispatch`;
+  Workflows aus Forks laufen erst nach Freigabe. Siehe [arbeitsweise.md](arbeitsweise.md#eigener-runner).
 
 ## 2026-12-13
 

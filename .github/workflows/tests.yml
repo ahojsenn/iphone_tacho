@@ -5,7 +5,14 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # Ausweichweg: Tests von Hand anstoßen, etwa wenn das MacBook aus ist.
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Wo der iOS-Job läuft"
+        type: choice
+        options: [macbook, gehostet]
+        default: macbook
 
 permissions:
   contents: read
@@ -17,7 +24,7 @@ concurrency:
 # Schwellenwerte für die Testabdeckung stehen in doku/arbeitsweise.md und dürfen nur steigen.
 # Web: in package.json (--test-coverage-*), iOS: hier.
 env:
-  IOS_MIN_COVERAGE: "0"
+  IOS_MIN_COVERAGE: "22"
 
 jobs:
   # Prüft, ob Swift-Code oder das Xcode-Projekt geändert wurde. Nur dann läuft der teure macOS-Job.
@@ -29,9 +36,10 @@ jobs:
     outputs:
       ios: ${{ steps.diff.outputs.ios }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
@@ -40,6 +48,7 @@ jobs:
         run: |
           case "$EVENT" in
             pull_request) BASE="$PR_BASE" ;;
+            # workflow_dispatch: keine Vergleichsbasis, der iOS-Job läuft immer.
             push) BASE="$BEFORE" ;;
             *) BASE="" ;;
           esac
@@ -59,8 +68,8 @@ jobs:
     name: web
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: Tests mit Abdeckung
@@ -75,15 +84,33 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Läuft auf dem eigenen Runner „macbook-tacho“ (siehe doku/arbeitsweise.md, „Eigener Runner“).
+  # Sicherheitsregel: Auf dem MacBook läuft nur Code des Repository-Inhabers aus diesem Repository,
+  # nie Code aus Forks. Keine Secrets in diesem Job.
   ios:
     name: ios
     needs: changes
-    if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-latest
+    if: >
+      needs.changes.outputs.ios == 'true' &&
+      github.actor == 'ahojsenn' &&
+      (github.event_name == 'push' ||
+       github.event_name == 'workflow_dispatch' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner == 'gehostet') && 'macos-latest' || fromJSON('["self-hosted", "macOS", "tacho-ios"]') }}
     timeout-minutes: 30
+    env:
+      # DerivedData und Testergebnisse im Arbeitsverzeichnis, nach dem Lauf gelöscht.
+      TACHO_IOS_OUT: ${{ github.workspace }}/build/ios
     steps:
-      - uses: actions/checkout@v4
-      - name: Xcode-Version
-        run: xcodebuild -version
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Runner und Xcode
+        run: |
+          echo "Runner: $RUNNER_NAME ($RUNNER_ENVIRONMENT)"
+          xcodebuild -version
       - name: Bauen, testen, Abdeckung prüfen
         run: tools/ci/ios-test.sh "$IOS_MIN_COVERAGE"
+      - name: Aufräumen
+        if: always()
+        run: rm -rf "$TACHO_IOS_OUT"
