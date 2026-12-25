@@ -2573,7 +2573,7 @@ $("summary").addEventListener("pointermove", (e) => {
   }
   if (e.pointerType !== "mouse") return;
   const el = e.target.closest(".profile, .bar");
-  if (el && plan.route) showHover(summaryDist(e, el)); else hideHover();
+  if (el && plan.route) showHover(summaryDist(e, el)); else if (!split) hideHover();     // geteilt: Stelle bleibt markiert
 });
 addEventListener("pointerup", () => {
   if (!drag) return;
@@ -2596,7 +2596,7 @@ addEventListener("pointercancel", () => {
   $("planBox").classList.remove("scrub");
   sizePlanBox();
 });
-$("summary").addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !drag) hideHover(); });
+$("summary").addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !drag && !split) hideHover(); });
 
 /** Kurzform einer Fehlermeldung für Listen. */
 function shortError(msg) {
