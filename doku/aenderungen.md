@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-25
 
+- Web-App: Knopf „Rückgängig“ beim Planen; Neuladen während einer Berechnung führt nicht mehr zu einer endlosen
+  Anzeige ([A-007](anforderungen/A-007-rueckgaengig.md)).
 - Web-App: Planungsmodus mit einem Bedienfeld in drei Stufen statt zwei Feldern
   ([A-004](anforderungen/A-004-planungsmodus-web.md)). GPX, Link teilen, Schlüssel und „Tour löschen“ (mit
   Rückfrage) stehen jetzt im Menü ☰. Regeln des Bedienfelds mit Tests in `tests/web/planpanel.test.mjs`.

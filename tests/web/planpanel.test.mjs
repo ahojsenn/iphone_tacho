@@ -11,7 +11,8 @@ test("planSituation: Lage der Planung", () => {
   assert.equal(planSituation(true, true, false, null, false), "rough");
   assert.equal(planSituation(true, false, false, "Fehler", true), "error");
   assert.equal(planSituation(true, false, true, null, true), "busy");
-  assert.equal(planSituation(true, false, false, null, false), "busy");
+  // Nichts berechnet und nichts in Arbeit: kein endloses „wird berechnet“.
+  assert.equal(planSituation(true, false, false, null, false), "open");
   assert.equal(planSituation(true, false, false, null, true), "done");
   // Ein alter Fehler zählt nicht mehr, wenn grob geplant wird oder das Ziel fehlt.
   assert.equal(planSituation(true, true, false, "Fehler", false), "rough");
@@ -19,7 +20,7 @@ test("planSituation: Lage der Planung", () => {
 });
 
 test("stageFor: ohne Ziel, in der Grobplanung und bei Fehlern öffnet sich Mittel", () => {
-  for (const situation of ["empty", "rough", "error"])
+  for (const situation of ["empty", "rough", "error", "open"])
     for (const stage of [SMALL, MEDIUM, LARGE]) assert.equal(stageFor(stage, situation), MEDIUM);
 });
 
@@ -65,6 +66,7 @@ test("panelParts: Knopf passend zur Lage", () => {
   assert.deepEqual(buttons(q("rough")), ["calculate"]);
   assert.deepEqual(buttons(q("error")), ["retry"]);
   assert.deepEqual(buttons(q("busy")), []);
+  assert.deepEqual(buttons(q("open")), ["calculate"]);
   assert.deepEqual(buttons(q("done")), []);
   assert.deepEqual(buttons(q("done", { vias: 1 })), ["toRough"]);
   assert.deepEqual(buttons(q("done", { far: true })), ["toRough"]);
