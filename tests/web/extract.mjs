@@ -8,7 +8,8 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-export const FUNCTIONS = ["distance", "bearing", "climb"];
+export const FUNCTIONS = ["distance", "bearing", "climb", "freeAreas",
+  "planSituation", "stageFor", "stageAfterDrag", "maxPanelHeight", "panelParts"];
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const OUT = join(root, "build", "web-logic.mjs");

@@ -5,7 +5,7 @@
 | ID | A-004 |
 | Titel | Planungsmodus mit einem gemeinsamen Bedienfeld in der Web-App |
 | Priorität | mittel |
-| Status | offen |
+| Status | umgesetzt |
 
 ## Nutzen
 
@@ -21,25 +21,25 @@ dem Prototyp. Wo er vom Text abweicht, gelten die Kriterien.
 
 **Ein Bedienfeld**
 
-- [ ] Im Planungsmodus gibt es nur noch ein Bedienfeld am unteren Rand; das Feld oben entfällt. Oben bleibt nur das Menü ☰.
-- [ ] Start, Zwischenhalte und Ziel stehen in einer gemeinsamen Liste, jeder Punkt genau einmal. Antippen von Start oder Ziel öffnet die Ortssuche als eigenes Fenster wie bisher.
-- [ ] Grobplanung und berechnete Route nutzen dasselbe Bedienfeld. Beim Wechsel bleiben Start, Zwischenhalte, Ziel, Profil und Etappen erhalten.
+- [x] Im Planungsmodus gibt es nur noch ein Bedienfeld am unteren Rand; das Feld oben entfällt. Oben bleibt nur das Menü ☰.
+- [x] Start, Zwischenhalte und Ziel stehen in einer gemeinsamen Liste, jeder Punkt genau einmal. Antippen von Start oder Ziel öffnet die Ortssuche als eigenes Fenster wie bisher.
+- [x] Grobplanung und berechnete Route nutzen dasselbe Bedienfeld. Beim Wechsel bleiben Start, Zwischenhalte, Ziel, Profil und Etappen erhalten.
 
 **Drei Stufen**
 
-- [ ] Klein: Start → Ziel, Strecke, Höhenmeter, Fahrzeit und ein Farbpunkt für den Verkehr. In der Grobplanung stattdessen die geschätzte Strecke mit „≈“.
-- [ ] Mittel: zusätzlich Punkteliste, „Zwischenhalt hinzufügen“, Tauschen, Profil und das Wort zum Verkehr. In der Grobplanung steht hier „Route berechnen“, bei einem Fehler „Erneut versuchen“, bei einer berechneten Tour mit Zwischenhalten oder über 75 km „Grob weiterplanen“.
-- [ ] Groß: zusätzlich Höhenprofil, Belag, Verkehr, Profilvergleich und Etappen.
-- [ ] Die Stufe wechselt durch Antippen des Griffs und durch Wischen nach oben oder unten; das Bedienfeld folgt dabei dem Finger. In „Klein“ öffnet auch Antippen der Werte die Stufe „Mittel“.
-- [ ] Ohne Ziel, in der Grobplanung und bei einem Fehler öffnet sich „Mittel“. Nach einer erfolgreichen Berechnung öffnet sich „Klein“, außer das Bedienfeld stand auf „Groß“; dann bleibt es groß.
+- [x] Klein: Start → Ziel, Strecke, Höhenmeter, Fahrzeit und ein Farbpunkt für den Verkehr. In der Grobplanung stattdessen die geschätzte Strecke mit „≈“.
+- [x] Mittel: zusätzlich Punkteliste, „Zwischenhalt hinzufügen“, Tauschen, Profil und das Wort zum Verkehr. In der Grobplanung steht hier „Route berechnen“, bei einem Fehler „Erneut versuchen“, bei einer berechneten Tour mit Zwischenhalten oder über 75 km „Grob weiterplanen“.
+- [x] Groß: zusätzlich Höhenprofil, Belag, Verkehr, Profilvergleich und Etappen.
+- [x] Die Stufe wechselt durch Antippen des Griffs und durch Wischen nach oben oder unten; das Bedienfeld folgt dabei dem Finger. In „Klein“ öffnet auch Antippen der Werte die Stufe „Mittel“.
+- [x] Ohne Ziel, in der Grobplanung und bei einem Fehler öffnet sich „Mittel“. Nach einer erfolgreichen Berechnung öffnet sich „Klein“, außer das Bedienfeld stand auf „Groß“; dann bleibt es groß.
 
 **Verhalten**
 
-- [ ] Bis 75 km Luftlinie rechnet die App sofort. Darüber zeigt sie ohne Zwischenhalte zuerst die Grobplanung (wie bisher). Dort setzt Tippen auf die Karte weiterhin einen Zwischenhalt; Abschnitte über 75 km sind hervorgehoben und bieten „Zwischenhalt?“ an.
-- [ ] GPX laden und speichern, „Tour als Link teilen“, der Schlüssel für lange Strecken und „Tour löschen“ stehen im Menü ☰. „Tour löschen“ fragt vorher nach.
-- [ ] Die Route wird in den freien Kartenbereich über dem Bedienfeld eingepasst. In „Groß“ bleiben mindestens 25 % der Bildschirmhöhe für die Karte frei.
-- [ ] Im Querformat bleibt das Bedienfeld unten, höchstens 520 px breit, und alle Funktionen sind erreichbar. Die eigene Anordnung folgt mit A-006.
-- [ ] Markieren einer Stelle und Auswahl einer Teilstrecke im Höhenprofil, Etappen auf der Karte und der Hinweis bei importierten GPX-Touren funktionieren wie bisher.
+- [x] Bis 75 km Luftlinie rechnet die App sofort. Darüber zeigt sie ohne Zwischenhalte zuerst die Grobplanung (wie bisher). Dort setzt Tippen auf die Karte weiterhin einen Zwischenhalt; Abschnitte über 75 km sind hervorgehoben und bieten „Zwischenhalt?“ an.
+- [x] GPX laden und speichern, „Tour als Link teilen“, der Schlüssel für lange Strecken und „Tour löschen“ stehen im Menü ☰. „Tour löschen“ fragt vorher nach.
+- [x] Die Route wird in den freien Kartenbereich über dem Bedienfeld eingepasst. In „Groß“ bleiben mindestens 25 % der Bildschirmhöhe für die Karte frei.
+- [x] Im Querformat bleibt das Bedienfeld unten, höchstens 520 px breit, und alle Funktionen sind erreichbar. Die eigene Anordnung folgt mit A-006.
+- [x] Markieren einer Stelle und Auswahl einer Teilstrecke im Höhenprofil, Etappen auf der Karte und der Hinweis bei importierten GPX-Touren funktionieren wie bisher.
 - [ ] Alle Bedienelemente sind mindestens 44 × 44 px groß und haben eine Beschriftung für VoiceOver.
 
 ## Tests

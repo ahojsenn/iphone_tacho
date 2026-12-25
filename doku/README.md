@@ -26,7 +26,7 @@ Die veröffentlichte Web-App liegt in [`docs/`](../docs/) und ist nicht Teil die
 | [A-001](anforderungen/A-001-eigenes-profil.md) | Eigenes BRouter-Profil | mittel | offen |
 | [A-002](anforderungen/A-002-eigener-server.md) | Eigener BRouter-Server | mittel | offen |
 | [A-003](anforderungen/A-003-zugriffsschutz.md) | Zugriffsschutz für den eigenen Server | hoch | offen |
-| [A-004](anforderungen/A-004-planungsmodus-web.md) | Planungsmodus mit einem Bedienfeld (Web-App) | mittel | offen |
+| [A-004](anforderungen/A-004-planungsmodus-web.md) | Planungsmodus mit einem Bedienfeld (Web-App) | mittel | umgesetzt |
 | [A-005](anforderungen/A-005-planungsmodus-ios.md) | Planungsmodus mit einem Bedienfeld (iOS) | niedrig | offen |
 | [A-006](anforderungen/A-006-planungsmodus-querformat.md) | Planungsmodus im Querformat (Web-App) | niedrig | offen |
 
