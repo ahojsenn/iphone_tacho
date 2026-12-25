@@ -3,6 +3,11 @@
 Neueste Einträge oben. Jeder Eintrag nennt Datum, Kurzbeschreibung und, falls vorhanden, betroffene
 Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-Historie übernommen.
 
+## 2026-12-26
+
+- Web-App, geteilte Ansicht ([A-011](anforderungen/A-011-geteilte-ansicht.md)): Höhenprofil unten, große Karte oben, die
+  Karte folgt dem Finger. Teilstrecke wählen: mit dem Finger jetzt erst kurz halten, dann ziehen.
+
 ## 2026-12-25
 
 - Web-App, Punkte auf der Karte ([A-010](anforderungen/A-010-punkte-auf-der-karte.md)): langes Drücken setzt
