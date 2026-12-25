@@ -1,11 +1,11 @@
 {
   "name": "iphone-tacho-tests",
   "private": true,
-  "description": "Tests für die Logik der Web-App in docs/ (kein Build der Web-App).",
+  "description": "Tests für die Logik der Web-App in docs/ (kein Build der Web-App) und für Skripte in tools/ci.",
   "type": "module",
   "engines": { "node": ">=22.5" },
   "scripts": {
     "pretest": "node tests/web/extract.mjs",
-    "test": "node --test --experimental-test-coverage --test-coverage-include=build/web-logic.mjs --test-coverage-lines=95 --test-coverage-functions=95 --test-coverage-branches=90 'tests/web/**/*.test.mjs'"
+    "test": "node --test --experimental-test-coverage --test-coverage-include=build/web-logic.mjs --test-coverage-lines=95 --test-coverage-functions=95 --test-coverage-branches=90 'tests/web/**/*.test.mjs' 'tests/ci/**/*.test.mjs'"
   }
 }

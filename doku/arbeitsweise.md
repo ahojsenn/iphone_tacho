@@ -19,6 +19,28 @@ Neue Karten entstehen über die Issue-Vorlagen
 [Anforderung](../.github/ISSUE_TEMPLATE/anforderung.yml) oder [Fehler](../.github/ISSUE_TEMPLATE/fehler.yml).
 Leere Issues ohne Vorlage sind abgeschaltet.
 
+### Karten per Label verschieben
+
+Wer kein Recht auf das Board hat, aber auf die Issues (etwa eine Automatik), verschiebt Karten über ein
+Label am Issue. Der Workflow [`board-status.yml`](../.github/workflows/board-status.yml) legt die Karte an,
+falls sie fehlt, setzt den Status und entfernt das Label wieder.
+
+| Label | Spalte |
+|---|---|
+| `status:backlog` | Backlog |
+| `status:refinement` | Refinement |
+| `status:ready` | Ready for Development |
+| `status:entwicklung` | In Entwicklung |
+
+- „Fertig“ hat kein Label: Diesen Status setzt GitHub beim Schließen des Issues.
+- Wer weiterschiebt, regelt unverändert die Tabelle oben. Eine Automatik setzt `status:refinement` und
+  `status:ready` nur auf ausdrückliche Anweisung des Inhabers.
+- Der Job läuft nur, wenn der Inhaber (oder eine App in seinem Namen) das Label setzt, und nur auf einem
+  gehosteten Runner.
+- Er braucht das Repository-Secret `PROJECT_TOKEN`: ein klassischer GitHub-Token, der nur das Recht
+  `project` hat. Er gilt für alle Projekte des Inhabers. Läuft er ab oder fehlt er, schlägt der Job fehl
+  und das Label bleibt stehen.
+
 ### In Entwicklung, Schritt für Schritt
 
 1. Branch von `main` anlegen, Name `<issue-nummer>-<kurzname>`, etwa `12-eigenes-profil`.
