@@ -89,8 +89,10 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
   etwa 6000 Kacheln), älter als 30 Tage werden im Hintergrund erneuert; ohne Netz zeigt die Karte das
   Gespeicherte. Beim Fahren werden die Kacheln der nächsten ~3 km vorausgeladen (entlang der Route,
   sonst geradeaus), bewusst wenige wegen der OSM-Nutzungsregeln. Die Web-App öffnet sich auch offline.
-- **Menü ☰** (oben rechts): Fahren/Planen, Tour zeigen, Kartenstil, Track-Aufnahme und GPX; im Web beim Planen
-  auch Tour teilen und löschen. In der App klappen Start/Ziel auf eine Zeile zusammen, sobald ein Ziel feststeht.
+- **Aufzeichnen (Web):** Der rote Knopf beim Fahren startet und hält die Aufzeichnung an; von selbst startet sie nicht.
+  Nach mehr als drei Stunden Pause fragt Tacho, ob eine neue Fahrt beginnt.
+- **Menü ☰** (oben rechts): Fahren/Planen, Kartenstil, geplante Tour (zeigen, laden, sichern, teilen, löschen) und
+  aufgezeichnete Fahrt. In der App klappen Start/Ziel auf eine Zeile zusammen, sobald ein Ziel feststeht.
 - **Grobplanungsseite:** https://ahojsenn.github.io/iphone_tacho/grob.html – Start, Ziel und
   Zwischenpunkte von Hand setzen, nur Luftlinien; mit geschätzter Wegstrecke, Tagen und GPX-Export.
 - **Lange Strecken:** Was der öffentliche BRouter-Server nicht in 7 s schafft, rechnet Tacho in Teilstücken

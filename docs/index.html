@@ -126,6 +126,8 @@
   #corner { position:fixed; right:calc(10px + var(--sar)); top:calc(10px + var(--sat)); display:flex;
     flex-direction:column; gap:8px; z-index:5; }
   .btn.round { width:44px; height:44px; padding:0; justify-content:center; font-size:21px; position:relative; }
+  #recBtn i { width:18px; height:18px; border-radius:50%; background:#ff3b30; border:2px solid #fff; box-sizing:content-box; }
+  #recBtn.on { background:#ff3b30; } #recBtn.on i { width:14px; height:14px; border-radius:3px; background:#fff; border:0; }
   #recDot { position:absolute; top:7px; right:7px; width:8px; height:8px; border-radius:50%; background:#ff3b30; }
 
   /* Fahren: Anzeige unten links */
@@ -256,6 +258,7 @@
         <path d="M13 3 L17 13 L9 13 Z" fill="#ff4b3a"/><path d="M13 23 L17 13 L9 13 Z" fill="#fff"/>
       </svg>
     </button>
+    <button id="recBtn" class="btn round" hidden><i></i></button>
     <button id="undo" class="btn round" aria-label="Letzte Änderung an der Tour rückgängig machen" title="Rückgängig" hidden>
       <svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><path d="M8 4L3 9l5 5M3 9h10a5 5 0 0 1 0 10H8"/></svg>
     </button>
@@ -295,7 +298,7 @@
        Der Bildschirm bleibt an, solange die Seite offen ist.</p>
     <button id="go">Start</button>
     <p class="small">Tipp: In Safari über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine Vollbild-App.
-       Aufgezeichnet wird nur, solange die Seite sichtbar ist.<br>
+       Fahrten zeichnet der rote Knopf auf, solange die Seite sichtbar ist.<br>
        Ohne GPS ausprobieren: <a href="?demo">Demo-Fahrt</a></p>
   </div>
 
@@ -348,7 +351,7 @@ function climb(state, ele, threshold) {
 let mode = new URLSearchParams(location.search).has("z") ? "plan" : store.get("tacho.mode", "ride");             // "ride" | "plan"
 let headsUp = store.get("tacho.headsUp", false);
 let styleId = store.get("tacho.mapStyle", "osm");
-let recording = store.get("tacho.recording", true);
+let recording = false;     // wird unten aus dem Speicher übernommen, siehe recordingOnLoad
 let rideWidth = store.get("tacho.rideWidth", 2000);     // Kartenbreite beim Fahren in Metern (eigener Zoom, unabhängig vom Planen)
 
 // =====================================================================
@@ -731,6 +734,18 @@ let trackDist = 0, saveTimer = null;
 let trackClimb = { ascent: 0, anchor: null };
 const pt = (p) => ({ lat: p[0], lon: p[1] });
 
+const PAUSE_MS = 3 * 3600000;    // längere Pause: vor dem Weiterzeichnen fragen, ob eine neue Fahrt beginnt
+
+/** Beim Öffnen weiterzeichnen? Nur, wenn die Aufzeichnung an war und die letzte Aktivität nicht zu lange her ist. */
+function recordingOnLoad(wasOn, lastActive, now, pause) {
+  return wasOn && now - lastActive < pause;
+}
+
+const lastActive = () => Math.max(track.length ? track[track.length - 1][2] : 0, store.get("tacho.recordingAt", 0));
+const wasRecording = !DEMO && store.get("tacho.recording", false);
+recording = recordingOnLoad(wasRecording, lastActive(), Date.now(), PAUSE_MS);
+let askTrack = wasRecording && !recording;     // war an, aber zu lange her: beim Fahren nachfragen
+
 /** Strecke, Höhenmeter und Linie komplett neu berechnen (nach dem Laden oder Zurücksetzen). */
 function redrawTrack() {
   trackDist = 0;
@@ -747,12 +762,18 @@ let lineTimer = null;
 function drawTrackLine() {
   const src = map.getSource && map.getSource("track");
   if (!src) return;
+  if (mode === "plan") { src.setData(emptyLine); return; }     // beim Planen stört die alte Fahrt
   src.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: track.map((p) => [p[1], p[0]]) } });
 }
 
-/** Roter Punkt am Menü-Knopf, solange aufgezeichnet wird. */
+/** Roter Punkt am Menü-Knopf, solange aufgezeichnet wird; beim Fahren dazu ein eigener Knopf. */
 function renderTrackButtons() {
   $("recDot").hidden = !recording;
+  const b = $("recBtn");
+  b.hidden = mode !== "ride";
+  b.classList.toggle("on", recording);
+  b.title = recording ? "Aufzeichnung läuft, anhalten" : "Fahrt aufzeichnen";
+  b.setAttribute("aria-label", b.title);
 }
 
 function recordPoint(fix, alt, altAcc) {
@@ -778,7 +799,7 @@ function recordPoint(fix, alt, altAcc) {
 function saveTrack() {
   clearTimeout(saveTimer); saveTimer = null;
   if (DEMO) return;
-  if (!store.set(TRACK_KEY, track)) statusEl.textContent = "Track-Speicher voll – bitte GPX sichern und neuen Track beginnen.";
+  if (!store.set(TRACK_KEY, track)) statusEl.textContent = "Track-Speicher voll – bitte Fahrt als GPX sichern und löschen.";
 }
 addEventListener("pagehide", saveTrack);
 
@@ -817,14 +838,42 @@ async function saveGpx(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
-function toggleRecording() {
-  recording = !recording;
-  store.set("tacho.recording", recording);
+function setRecording(on) {
+  recording = on;
+  askTrack = false;
+  if (!DEMO) { store.set("tacho.recording", on); if (on) store.set("tacho.recordingAt", Date.now()); }
   renderTrackButtons();
 }
 
+function toggleRecording() {
+  if (!recording && track.length && Date.now() - lastActive() >= PAUSE_MS) setTimeout(askNewTrack, 0);
+  else setRecording(!recording);
+}
+$("recBtn").addEventListener("click", toggleRecording);
+
+/** Nach langer Pause: neue Fahrt beginnen oder an die alte anhängen? */
+function askNewTrack() {
+  const day = new Date(track[track.length - 1][2]).toLocaleDateString("de-DE", { day: "numeric", month: "long" });
+  openMenu(mode === "ride" ? $("recBtn") : $("burger"), [
+    { title: `Letzte Fahrt: ${day}, ${fmt1(trackDist / 1000)} km` },
+    { label: "⏺ Neue Fahrt beginnen", sub: "Die letzte Fahrt wird gelöscht", action: () => { clearTrack(); setRecording(true); } },
+    { label: "➕ An die letzte anhängen", action: () => setRecording(true) },
+    { label: "💾 Letzte Fahrt erst als GPX sichern", disabled: track.length < 2, action: saveTrackGpx },
+  ]);
+}
+
+/** Zurück in der App nach langer Pause: nicht einfach weiterzeichnen. */
+function checkPause() {
+  if (recording && track.length && !recordingOnLoad(true, lastActive(), Date.now(), PAUSE_MS)) { recording = false; askTrack = true; renderTrackButtons(); }
+  if (askTrack && track.length && mode === "ride") { askTrack = false; askNewTrack(); }
+}
+
 function newTrack() {
-  if (track.length && !confirm("Aktuellen Track löschen und neu beginnen? Vorher ggf. als GPX sichern.")) return;
+  if (track.length && !confirm("Aufgezeichnete Fahrt löschen? Vorher ggf. als GPX sichern.")) return;
+  clearTrack();
+}
+
+function clearTrack() {
   track = [];
   saveTrack();
   redrawTrack();
@@ -1809,18 +1858,24 @@ function pointMenu(ll, at) {
 // =====================================================================
 // Menüs
 // =====================================================================
+/** Menü öffnen. `items`: Einträge oder eine Funktion, die sie liefert; mit `keep` bleibt es nach dem Tippen offen. */
 function openMenu(anchor, items) {
   const m = $("menu");
   m.innerHTML = "";
-  for (const it of items) {
+  for (const it of typeof items === "function" ? items() : items) {
     if (it === "-") { m.appendChild(document.createElement("hr")); continue; }
     if (it.title) { const d = document.createElement("div"); d.className = "title"; d.textContent = it.title; m.appendChild(d); continue; }
     const b = document.createElement("button");
     b.innerHTML = (it.checked ? "✓ " : "") + esc(it.label) + (it.sub ? `<small>${esc(it.sub)}</small>` : "");
     b.disabled = !!it.disabled;
-    b.addEventListener("click", () => { closeMenu(); it.action(); });
+    b.addEventListener("click", () => {
+      if (!it.keep) closeMenu();
+      it.action();
+      if (it.keep) openMenu(anchor, items);
+    });
     m.appendChild(b);
   }
+  m.style.left = "0";     // sonst begrenzt die alte Lage die Breite
   m.hidden = false; $("menuBack").hidden = false;
   // Unter (bzw. neben) dem Auslöser, aber im Bild halten.
   const r = anchor instanceof Element ? anchor.getBoundingClientRect() : { left: anchor.x, bottom: anchor.y, right: anchor.x };
@@ -1834,44 +1889,59 @@ function closeMenu() { $("menu").hidden = true; $("menuBack").hidden = true; }
 $("menuBack").addEventListener("click", closeMenu);
 
 function openStyleMenu(anchor) {
-  openMenu(anchor, [{ title: "Karte" },
-    ...Object.entries(STYLES).map(([id, s]) => ({ label: s.name, checked: id === styleId, action: () => setStyle(id) }))]);
+  // Bleibt offen, damit man die Karten direkt vergleichen kann.
+  openMenu(anchor, () => [{ title: "Karte" },
+    ...Object.entries(STYLES).map(([id, s]) => ({ label: s.name, checked: id === styleId, keep: true, action: () => setStyle(id) }))]);
 }
 
-/** Menü rechts oben: Fahren/Planen, Tour zeigen, Karte, Track. */
-$("burger").addEventListener("click", () => {
-  const canTour = mode === "plan" && (plan.route || planPoints().length > 1);
-  const km = track.length > 1 ? fmt1(trackDist / 1000) + " km" : "noch leer";
-  openMenu($("burger"), [
+/** Menü rechts oben. Beim Planen stehen seltene Dinge in Untermenüs, damit es kurz bleibt. */
+$("burger").addEventListener("click", () => openMenu($("burger"), mainMenu));
+const subMenu = (items) => () => setTimeout(() => openMenu($("burger"), items), 0);
+
+function mainMenu() {
+  const canTour = plan.route || planPoints().length > 1;
+  return [
     { label: "🚲 Fahren", checked: mode === "ride", action: () => setMode("ride") },
     { label: "🗺 Planen", checked: mode === "plan", action: () => setMode("plan") },
     "-",
-    ...(mode === "plan" ? [{ label: "🔍 Tour zeigen", disabled: !canTour, action: showTour }] : []),
     { label: `🗾 Karte: ${STYLES[styleId].short} …`, action: () => setTimeout(() => openStyleMenu($("burger")), 0) },
-    "-",
-    ...(mode === "plan" ? tourMenu() : []),
-    { title: `Track (${km})` },
-    { label: recording ? "❚❚ Aufnahme anhalten" : "● Aufnahme fortsetzen", action: toggleRecording },
-    { label: "💾 Track als GPX sichern", disabled: track.length < 2, action: saveTrackGpx },
-    { label: "🗑 Neuer Track", disabled: !track.length, action: newTrack },
-  ]);
-});
+    ...(mode === "plan" ? [
+      "-", { title: "Geplante Tour" },
+      { label: "🔍 Tour zeigen", disabled: !canTour, action: showTour },
+      { label: "📂 Laden, sichern, teilen …", action: subMenu(tourMenu) },
+      { label: "🗑 Tour löschen", disabled: !plan.dest && !plan.start,
+        action: () => { if (confirm("Geplante Tour wirklich löschen?")) clearPlan(); } },
+      "-", { label: "⏺ Aufgezeichnete Fahrt …", sub: recordingText(), action: subMenu(trackMenu) },
+    ] : ["-", ...trackMenu()]),
+  ];
+}
 
-/** Einträge des Menüs ☰ zur geplanten Tour. */
+const recordingText = () => (recording ? "Aufzeichnung läuft" : "Aufzeichnung ist aus")
+  + (track.length > 1 ? ` · ${fmt1(trackDist / 1000)} km` : "");
+
+/** Einträge zur aufgezeichneten Fahrt. Der Schalter lässt das Menü offen, damit man das Ergebnis sieht. */
+function trackMenu() {
+  return [
+    { title: "Aufgezeichnete Fahrt" },
+    { label: recording ? "⏸ Aufzeichnung anhalten" : "⏺ Aufzeichnung starten", sub: recordingText(), keep: true, action: toggleRecording },
+    { label: "💾 Fahrt als GPX sichern", disabled: track.length < 2, action: saveTrackGpx },
+    { label: "🗑 Fahrt löschen", disabled: !track.length, action: newTrack },
+  ];
+}
+
+/** Untermenü: geplante Tour laden, sichern, teilen; seltene Einstellungen für lange Strecken. */
 function tourMenu() {
   const pts = planPoints(), canSave = plan.route || (plan.rough && pts.length > 1);
   return [
-    { title: "Tour" },
+    { title: "Geplante Tour" },
     { label: "📂 GPX laden …", sub: "Track → Route; nur Punkte → Grobplanung", action: () => $("gpxFile").click() },
     { label: plan.rough ? "💾 Punkte als GPX speichern" : "💾 Route als GPX speichern", disabled: !canSave,
       action: () => saveGpx(fileSafe(pts.length ? `${pts[0].name}-${pts[pts.length - 1].name}` : "route") + ".gpx", planGpx()) },
     { label: "🔗 Tour als Link teilen", disabled: pts.length < 2, action: shareLink },
+    "-",
     { label: "🔑 Schlüssel für lange Strecken …", sub: orsKey ? "openrouteservice: hinterlegt" : "openrouteservice: kein Schlüssel",
       action: editOrsKey },
     { label: "📏 Grobplanungsseite …", sub: "Luftlinie, Punkte von Hand setzen", action: () => { location.href = "grob.html"; } },
-    { label: "🗑 Tour löschen", disabled: !plan.dest && !plan.start,
-      action: () => { if (confirm("Tour wirklich löschen?")) clearPlan(); } },
-    "-",
   ];
 }
 
@@ -2698,6 +2768,8 @@ function setMode(m) {
   $("planBox").hidden = m !== "plan";
   $("orient").hidden = m !== "ride";
   renderUndo();
+  renderTrackButtons();
+  drawTrackLine();
   if (m === "plan") renderPlan();   // zuerst: das Bedienfeld bestimmt, wo die Karte frei ist
   clearSelection();
   closeMenu();
@@ -2735,7 +2807,7 @@ async function keepAwake() {
 }
 // Das System gibt die Sperre beim Verlassen frei; bei Rückkehr neu anfordern.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && started) keepAwake();
+  if (document.visibilityState === "visible" && started) { keepAwake(); checkPause(); }
   if (document.visibilityState === "hidden") saveTrack();
 });
 
@@ -2771,6 +2843,7 @@ $("go").addEventListener("click", () => {
   started = true;
   $("start").hidden = true;
   keepAwake();
+  checkPause();
   if (headsUp) startCompass();
   if (DEMO) { startDemo(); return; }
   if (!window.isSecureContext || !("geolocation" in navigator)) { statusEl.textContent = "Standort nur über HTTPS verfügbar."; return; }
