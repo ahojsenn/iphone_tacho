@@ -5,14 +5,14 @@ import { copyPlan, resumeAction } from "../../build/web-logic.mjs";
 
 test("copyPlan: spätere Änderungen an der Tour lassen die Kopie unverändert", () => {
   const route = { id: 1 };
-  const plan = { start: { name: "A", lat: 1, lon: 2 }, dest: { name: "B", lat: 3, lon: 4 }, vias: [{ name: "V", lat: 5, lon: 6 }],
+  const plan = { start: { name: "A", lat: 1, lon: 2 }, dest: { name: "B", lat: 3, lon: 4 }, vias: [{ name: "V", lat: 5, lon: 6, stop: true }],
                  profile: "gravel", stageKm: 75, rough: false, route };
   const copy = copyPlan(plan);
   assert.deepEqual(copy, plan);
   plan.vias[0].lat = 99;                 // Punkt gezogen
   plan.vias.push({ name: "W", lat: 0, lon: 0 });
   plan.start = null; plan.route = null;
-  assert.deepEqual(copy.vias, [{ name: "V", lat: 5, lon: 6 }]);
+  assert.deepEqual(copy.vias, [{ name: "V", lat: 5, lon: 6, stop: true }]);
   assert.equal(copy.start.name, "A");
   assert.equal(copy.route, route);       // dieselbe Route, also ohne neue Anfrage
 });

@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-25
 
+- Web-App, Punkte auf der Karte ([A-010](anforderungen/A-010-punkte-auf-der-karte.md)): langes Drücken setzt
+  Zwischenhalte, Nadel über dem Finger beim Ziehen, Etappenenden als verschiebbare Fähnchen.
 - Web-App, Aufnahme und Menü ([A-009](anforderungen/A-009-aufnahme-und-menue.md)): Die Aufzeichnung startet nicht mehr von
   selbst, sondern über einen roten Knopf beim Fahren; Nachfrage nach langer Pause; kürzeres Menü mit Untermenüs.
 - Web-App, lange Touren ([A-008](anforderungen/A-008-lange-touren.md)): Grobplanung benannt, Nachfrage über 200 km ohne

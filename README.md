@@ -70,6 +70,9 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
 - **Planen mit einem Bedienfeld (Web):** unten, in drei Stufen. *Klein* zeigt Strecke, Höhenmeter, Fahrzeit und
   einen Farbpunkt für den Verkehr, *Mittel* dazu Punkte und Profil, *Groß* dazu Höhenprofil, Belag, Verkehr,
   Profilvergleich und Etappen. Umschalten durch Tippen auf den Griff oder Wischen.
+- **Zwischenhalte (Web):** Steht ein Ziel fest, setzt langes Drücken auf die Karte einen Zwischenhalt. Beim Ziehen zeigt
+  eine Nadel über dem Finger die genaue Stelle. Fähnchen („Tag 1“) sind Etappenenden; verschoben werden sie zum
+  Zwischenhalt, die übrigen Etappen verteilen sich neu.
 - **Rückgängig (Web):** Der Knopf unter dem Menü ☰ holt beim Planen die vorige Tour samt Route zurück.
 - **GPX:** Web: Menü ☰, App: Planen-Feld „GPX“. Track laden (wird zur Route) oder Punkte laden (werden zur Grobplanung);
   geplante Route bzw. Punkte als GPX speichern/teilen.
