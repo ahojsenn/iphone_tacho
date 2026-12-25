@@ -67,7 +67,10 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
 - Track, Route und Einstellungen liegen im `localStorage` des Browsers.
 - **Grobplanung:** Ab etwa 75 km Luftlinie zeigt Tacho erst Luftlinien und fragt bei langen Abschnitten nach
   Zwischenhalten (Tipp auf die Karte oder Suche; jederzeit löschbar), dann wird Abschnitt für Abschnitt gerechnet.
-- **GPX:** Im Planen-Feld „GPX“: Track laden (wird zur Route) oder Punkte laden (werden zur Grobplanung);
+- **Planen mit einem Bedienfeld (Web):** unten, in drei Stufen. *Klein* zeigt Strecke, Höhenmeter, Fahrzeit und
+  einen Farbpunkt für den Verkehr, *Mittel* dazu Punkte und Profil, *Groß* dazu Höhenprofil, Belag, Verkehr,
+  Profilvergleich und Etappen. Umschalten durch Tippen auf den Griff oder Wischen.
+- **GPX:** Web: Menü ☰, App: Planen-Feld „GPX“. Track laden (wird zur Route) oder Punkte laden (werden zur Grobplanung);
   geplante Route bzw. Punkte als GPX speichern/teilen.
 - **Höhenprofil ↔ Karte:** Profil oder Balken antippen/überstreichen zeigt die Stelle auf der Karte;
   Tipp auf die Route zeigt die Stelle im Profil, mit Höhe, Steigung, Belag und Kfz/min.
@@ -75,7 +78,7 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
 - **Steigungen:** im Höhenprofil farbig markiert (gelb 4–7 %, rot 7–10 %, lila über 10 %).
 - Beim Ändern von Zwischenhalten werden nur die betroffenen Abschnitte neu berechnet; der Kartenausschnitt bleibt.
 - **App:** Zwei-Finger-Scrollen auf dem Trackpad zoomt die Karte (wie im Web).
-- **Tour als Link:** GPX → „Tour als Link teilen“; der Link enthält Start, Zwischenhalte, Ziel und Profil
+- **Tour als Link (Web):** Menü ☰ → „Tour als Link teilen“; der Link enthält Start, Zwischenhalte, Ziel und Profil
   (`?s=lat,lon,Name&v=…&z=…&p=Profil`), beim Öffnen wird die Route neu berechnet.
 - **Fahren:** eigener Zoom (Start: etwa 2 km Kartenbreite, eigenes Zoomen wird gemerkt);
   „Fahrtrichtung oben“ nutzt im Stand den Kompass.
@@ -85,13 +88,13 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
   etwa 6000 Kacheln), älter als 30 Tage werden im Hintergrund erneuert; ohne Netz zeigt die Karte das
   Gespeicherte. Beim Fahren werden die Kacheln der nächsten ~3 km vorausgeladen (entlang der Route,
   sonst geradeaus), bewusst wenige wegen der OSM-Nutzungsregeln. Die Web-App öffnet sich auch offline.
-- **Menü ☰** (oben rechts): Fahren/Planen, Tour zeigen, Kartenstil, Track-Aufnahme und GPX.
-  Start/Ziel klappen auf eine Zeile zusammen, sobald ein Ziel feststeht.
+- **Menü ☰** (oben rechts): Fahren/Planen, Tour zeigen, Kartenstil, Track-Aufnahme und GPX; im Web beim Planen
+  auch Tour teilen und löschen. In der App klappen Start/Ziel auf eine Zeile zusammen, sobald ein Ziel feststeht.
 - **Grobplanungsseite:** https://ahojsenn.github.io/iphone_tacho/grob.html – Start, Ziel und
   Zwischenpunkte von Hand setzen, nur Luftlinien; mit geschätzter Wegstrecke, Tagen und GPX-Export.
 - **Lange Strecken:** Was der öffentliche BRouter-Server nicht in 7 s schafft, rechnet Tacho in Teilstücken
   von etwa 80 km und setzt sie zusammen. Mit einem eigenen, kostenlosen Schlüssel von openrouteservice
-  (Profil-Menü) folgen die Zwischenpunkte einem Weg über Land (Fähren gemieden). Etappen: Halbtag ≈ 75 km, Tag ≈ 150 km.
+  (Web: Menü ☰, App: Profil-Menü) folgen die Zwischenpunkte einem Weg über Land (Fähren gemieden). Etappen: Halbtag ≈ 75 km, Tag ≈ 150 km.
 
 ## App bauen und aufs Gerät spielen
 

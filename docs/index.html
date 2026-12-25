@@ -64,28 +64,44 @@
   .row { display:flex; gap:8px; align-items:center; }
   #needle { width:24px; height:24px; transition:transform .6s linear; }
 
-  /* Oben: Planen */
-  #planTop { position:fixed; left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); top:calc(10px + var(--sat));
-    display:flex; justify-content:space-between; align-items:flex-start; gap:8px; pointer-events:none; }
-  #planTop > * { pointer-events:auto; }
-  #planPanel { padding:12px; width:min(420px, calc(100vw - 76px)); display:flex; flex-direction:column; gap:8px; }
-  .field { display:flex; align-items:center; gap:10px; width:100%; background:rgba(255,255,255,.12); border:0;
-    border-radius:10px; padding:8px 10px; text-align:left; font-size:15px; }
-  .field span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .field.placeholder span { opacity:.6; }
-  .field i { font-style:normal; width:18px; text-align:center; }
-  #planButtons { display:flex; gap:6px; align-items:center; min-width:0; }
-  #planButtons .btn { padding-left:10px; padding-right:10px; white-space:nowrap; }
-  #profileBtn { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-  #clearPlan { padding-left:2px; padding-right:2px; white-space:nowrap; }
-  #planButtons .spacer { flex:1; }
-  /* Eingeklappt: nur eine Zeile „Start → Ziel“ */
-  #planPanel.folded { padding:6px; width:auto; max-width:min(420px, calc(100vw - 76px)); }
-  #planPanel.folded > :not(#planMini) { display:none; }
-  #planMini { gap:6px; font-size:14px; font-weight:600; background:none; padding:6px 8px; }
-  #planMini span { min-width:0; }
-  #planMini .arrow { opacity:.6; flex-shrink:0; }
-  #planMini .more { margin-left:auto; opacity:.7; flex-shrink:0; padding-left:6px; }
+  /* Planen: ein Bedienfeld unten, in drei Stufen (klein, mittel, groß) */
+  #planBox { position:fixed; left:calc(8px + var(--sal)); right:calc(8px + var(--sar)); bottom:calc(max(var(--sab), 14px) + 2px);
+    max-width:520px; margin:0 auto; background:#14181f; border-radius:20px; display:flex; flex-direction:column;
+    overflow:hidden; transition:height .25s ease; }
+  #planBox button { min-height:44px; min-width:44px; }
+  #planGrip { flex:none; width:100%; height:44px; margin-bottom:-14px; padding:0; border:0; background:none; touch-action:none;
+    position:relative; z-index:1; }
+  #planGrip::before { content:""; position:absolute; left:50%; top:9px; width:44px; height:5px; margin-left:-22px;
+    border-radius:3px; background:rgba(255,255,255,.5); }
+  #planHead { flex:none; padding:0 14px 12px; touch-action:none; cursor:pointer; }
+  #planHead .title { display:flex; align-items:center; gap:7px; font-size:15px; }
+  #planHead .title span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #planHead .note { font-size:13px; color:#c3c7ce; margin-top:3px; }
+  #planHead .busy, #planHead .warn { display:flex; align-items:center; gap:9px; font-size:15px; margin-top:4px; }
+  .spin { flex:none; width:18px; height:18px; border-radius:50%; border:3px solid rgba(255,255,255,.25);
+    border-top-color:var(--orange); animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(1turn); } }
+  .ico { width:22px; height:22px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  #planHead .title .ico { width:16px; height:16px; opacity:.7; }
+  .lvl { margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:13px; align-self:center; }
+  .lvl i { width:14px; height:14px; border-radius:50%; }
+  .pt { display:flex; align-items:center; }
+  .pt button { background:none; border:0; padding:0; display:flex; align-items:center; justify-content:center; }
+  .pt .name { flex:1; min-width:0; gap:11px; justify-content:flex-start; text-align:left; font-size:16px; padding:0 4px; }
+  .pt .name span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pt .name.placeholder span:last-child { opacity:.7; }
+  .planRow { display:flex; gap:8px; margin-top:8px; }
+  .planRow button, .seg button { border:0; border-radius:12px; background:rgba(255,255,255,.12); font-size:15px; font-weight:600; }
+  .planRow button { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:8px; padding:0 10px; }
+  .planRow span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .go { width:100%; margin-top:10px; border:0; border-radius:14px; min-height:50px !important; font-size:17px; font-weight:700;
+    background:var(--orange); color:#1b0f02; }
+  .sec { display:flex; justify-content:space-between; gap:10px; margin:14px 0 5px; font-size:14px; font-weight:600; color:#c3c7ce; }
+  .sec span { color:#fff; font-weight:400; text-align:right; }
+  .seg { display:flex; gap:3px; padding:3px; border-radius:12px; background:rgba(255,255,255,.1); }
+  .seg button { flex:1; padding:0 4px; border-radius:9px; background:none; font-size:14px; font-weight:400; }
+  .seg button[aria-pressed=true] { background:#fff; color:#14181f; font-weight:600; }
+  .small2 { font-size:13px; color:#c3c7ce; margin-top:8px; }
   .link { background:none; border:0; padding:6px 4px; font-size:14px; font-weight:600; }
   .link.danger { color:#ff8f86; }
   .dotc { display:inline-block; width:9px; height:9px; border-radius:50%; }
@@ -114,31 +130,23 @@
     flex-wrap:wrap; align-items:center; }
   .warn { color:#ffd8b0; }
 
-  /* Planen: Übersicht unten */
-  #summary { padding:12px; width:min(520px, 100%); display:flex; flex-direction:column; gap:10px;
-    max-height:calc(100dvh - 250px - var(--sat) - var(--sab)); overflow-y:auto; -webkit-overflow-scrolling:touch; }
-  #summary > * { flex-shrink:0; }
-  /* Flaches Querformat: Übersicht rechts neben der Eingabe statt darunter */
-  @media (orientation: landscape) and (max-height: 600px) {
-    #summary { position:fixed; right:calc(10px + var(--sar)); top:calc(64px + var(--sat)); width:min(440px, 48vw);
-      max-height:calc(100dvh - 140px - var(--sat) - var(--sab)); }
-    #planPanel { width:min(380px, 46vw); }
-  }
-  .stats { display:flex; gap:6px 16px; align-items:flex-start; flex-wrap:wrap; }
+  /* Planen: Inhalt des Bedienfelds unter den Kopfwerten */
+  #summary { padding:0 14px 14px; overflow-y:auto; -webkit-overflow-scrolling:touch; min-height:0; }
+  #summary.empty { display:none; }
+  @media (orientation:landscape), (min-width:700px) { #planBox { margin-left:0; } }
+  @media (prefers-reduced-motion:reduce) { #planBox { transition:none; } .spin { animation-duration:3s; } }
+  .stats { display:flex; gap:2px 16px; align-items:flex-start; flex-wrap:wrap; margin-top:3px; }
   .stat b { white-space:nowrap; }
-  .stats .link { margin-left:auto; white-space:nowrap; opacity:.85; }
   .stat b { display:block; font-size:19px; font-variant-numeric:tabular-nums; }
-  .stat small { opacity:.7; font-size:12px; }
-  .traffic { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:600; }
-  .traffic small { margin-left:auto; opacity:.6; font-weight:400; font-size:11px; color:#fff; }
+  .stat small { display:block; opacity:.75; font-size:13px; }
   .bar { position:relative; height:8px; border-radius:4px; overflow:hidden; background:#ccc; }
   .bar div { position:absolute; top:0; bottom:0; }
-  .legend { display:flex; gap:10px; font-size:12px; flex-wrap:wrap; }
+  .legend { display:flex; gap:2px 12px; font-size:13px; flex-wrap:wrap; margin-top:4px; }
   .legend span { display:inline-flex; align-items:center; gap:4px; }
   .profile { position:relative; }
   .profile svg { display:block; width:100%; }
   .profile .lbl { position:absolute; font-size:10px; opacity:.75; }
-  .steepLegend { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:11px; opacity:.85; margin-top:-4px; }
+  .steepLegend { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:11px; opacity:.85; margin-top:4px; }
   .steepLegend span { display:inline-flex; align-items:center; gap:4px; }
   .steepLegend i { width:10px; height:10px; border-radius:2px; display:inline-block; }
   /* Zeiger über Höhenprofil und Balken: zeigt den Punkt auf der Karte */
@@ -146,7 +154,7 @@
   .hsel { position:absolute; top:0; bottom:0; background:rgba(255,255,255,.3); border:0 solid #fff;
           border-width:0 2px; pointer-events:none; z-index:1; }
   .selInfo { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; font-size:13px; font-weight:600;
-             padding:5px 8px; border-radius:8px; background:rgba(255,138,31,.25); }
+             margin-top:6px; padding:5px 8px; border-radius:8px; background:rgba(255,138,31,.25); }
   .selInfo span { white-space:nowrap; }
   .selInfo .selBtns { margin-left:auto; display:inline-flex; gap:6px; }
   .selInfo .link { padding:0 4px; }
@@ -161,11 +169,11 @@
                  box-shadow:0 1px 4px rgba(0,0,0,.5); }
   .hoverMark span { margin-top:4px; padding:2px 6px; border-radius:6px; background:rgba(0,0,0,.75); color:#fff;
                     font:600 12px system-ui, sans-serif; white-space:nowrap; }
-  .compare { display:flex; flex-direction:column; gap:3px; font-size:12px; font-variant-numeric:tabular-nums; }
+  .compare { display:flex; flex-direction:column; font-size:14px; font-variant-numeric:tabular-nums; }
   .compare button:disabled { opacity:.75; }
   .stages { display:flex; flex-direction:column; gap:2px; }
   .stages button { display:flex; gap:12px; align-items:center; background:none; border:0; color:inherit;
-                   font:inherit; font-size:14px; padding:4px 0; text-align:left; cursor:pointer; font-variant-numeric:tabular-nums; }
+                   font:inherit; font-size:14px; padding:0; text-align:left; cursor:pointer; font-variant-numeric:tabular-nums; }
   .stages .name { flex:1; }
   .stages .num, .stageMark { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px;
                    border-radius:50%; background:#fff; color:#222; font-size:12px; font-weight:700; }
@@ -174,27 +182,23 @@
              background:#2b6fd6; color:#fff; font-size:12px; font-weight:700; border:2px solid #fff;
              box-shadow:0 1px 4px rgba(0,0,0,.4); flex-shrink:0; cursor:pointer; }
   .viaMark.start { background:#2fb35a; } .viaMark.dest { background:#e0392f; }
-  .rough { display:flex; flex-direction:column; }
-  .rpt { display:flex; align-items:center; gap:10px; font-size:15px; min-height:26px; }
-  .rpt .link { padding:2px 6px; }
-  .rpt .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .rleg { display:flex; align-items:center; gap:10px; margin-left:10px; padding:2px 0 2px 20px; border-left:2px dashed rgba(255,255,255,.35);
-          font-size:13px; min-height:22px; font-variant-numeric:tabular-nums; }
-  .rleg.long { border-left-color:var(--orange); }
-  .rleg.long .rkm, .rleg .rask { color:var(--orange); font-weight:600; }
-  .rleg .rask { flex:1; }
-  .btn.small { padding:2px 10px; font-size:13px; }
-  #calcRough { border:0; border-radius:12px; padding:11px; font-size:17px; font-weight:700; background:var(--orange); color:#0b1522; }
+  /* Trefferfläche der Zwischenhalte auf der Karte: 44 × 44 */
+  .maplibregl-marker.viaMark::before { content:""; position:absolute; inset:-13px; }
+  .rleg { display:flex; align-items:center; gap:10px; margin-left:14px; padding-left:21px; border-left:2px dashed rgba(255,255,255,.35);
+          font-size:13px; min-height:22px; color:#c3c7ce; font-variant-numeric:tabular-nums; }
+  .rleg.long { border-left-color:var(--orange); color:#ffb26b; }
+  .rleg button { margin-left:auto; border:0; background:none; color:#fff; font-size:14px; font-weight:600; }
   .swatch { display:inline-block; width:16px; height:4px; border-radius:2px; }
-  .compare button { display:flex; gap:8px; align-items:center; background:none; border:0; padding:2px 0; text-align:left; }
+  .compare button { display:flex; gap:8px; align-items:center; background:none; border:0; border-top:1px solid rgba(255,255,255,.12); padding:0; text-align:left; }
   .compare .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .compare .cars { min-width:88px; text-align:right; }
+  .compare [aria-pressed=true] { font-weight:700; }
 
   /* Menüs (Kartenstil, Profil, Punkt setzen) */
   #menuBack { position:fixed; inset:0; z-index:20; }
   #menu { position:fixed; z-index:21; min-width:220px; max-width:calc(100vw - 20px); background:rgba(30,34,40,.97);
-    border-radius:14px; padding:6px 0; box-shadow:0 8px 30px rgba(0,0,0,.4); }
-  #menu button { display:block; width:100%; text-align:left; background:none; border:0; padding:9px 16px; font-size:15px; }
+    border-radius:14px; padding:6px 0; box-shadow:0 8px 30px rgba(0,0,0,.4);
+    max-height:calc(100dvh - 20px - var(--sat) - var(--sab)); overflow-y:auto; }
+  #menu button { display:block; min-height:44px; width:100%; text-align:left; background:none; border:0; padding:9px 16px; font-size:15px; }
   #menu button:disabled { opacity:.45; }
   #menu button small { display:block; opacity:.65; font-size:12px; margin-top:2px; }
   #menu .title { padding:6px 16px 4px; font-size:12px; opacity:.65; }
@@ -203,6 +207,7 @@
   /* Suche */
   #search { position:fixed; inset:0; z-index:30; background:#14191f; display:flex; flex-direction:column;
     padding:calc(10px + var(--sat)) calc(12px + var(--sar)) calc(10px + var(--sab)) calc(12px + var(--sal)); }
+  #searchClose, #search li button { min-height:44px; }
   #search header { display:flex; gap:10px; align-items:center; }
   #search input { flex:1; font:inherit; font-size:17px; padding:10px 12px; border-radius:10px; border:0;
     background:rgba(255,255,255,.12); color:#fff; -webkit-user-select:text; user-select:text; }
@@ -248,28 +253,17 @@
     </button>
   </div>
 
-  <!-- Planen: oben -->
-  <div id="planTop" hidden>
-    <div id="planPanel" class="panel">
-      <button id="planMini" class="field" hidden title="Start, Ziel und Profil ändern"></button>
-      <button id="startField" class="field"><i style="color:#3ec46d">●</i><span>Meine Position</span></button>
-      <button id="destField" class="field placeholder"><i>🏁</i><span>Ziel suchen …</span></button>
-      <div id="planButtons">
-        <button id="profileBtn" class="btn">🚲 <span id="profileName">Trekking</span> <span id="profileDot" class="dotc" hidden></span></button>
-        <button id="swap" class="btn" title="Start und Ziel tauschen">⇅</button>
-        <button id="gpxPlan" class="btn" title="GPX laden oder speichern, Tour als Link teilen">GPX</button>
-        <span class="spacer"></span>
-        <button id="clearPlan" class="link danger">Löschen</button>
-        <button id="foldPlan" class="link" title="Einklappen">▴</button>
-      </div>
-    </div>
-  </div>
+  <!-- Planen: ein Bedienfeld unten -->
+  <section id="planBox" aria-label="Tour planen" hidden>
+    <button id="planGrip"></button>
+    <div id="planHead"></div>
+    <div id="summary"></div>
+  </section>
 
   <!-- Unten -->
   <div id="bottom">
     <div id="bottomRow">
       <div id="rideInfo" class="panel" hidden></div>
-      <div id="summary" class="panel" hidden></div>
       <span></span>
       <button id="recenter" class="btn" hidden>➤ Zur Position</button>
     </div>
@@ -1005,7 +999,7 @@ async function fetchSpan(a, b, fixedEnd, profile, depth) {
       if (isUnroutable(e) && c !== candidates[candidates.length - 1]) continue;
       if (!isTooLong(e) || depth >= 4) throw isUnroutable(e) && !fixedEnd
         ? new Error("Keine Route gefunden: Ein automatischer Zwischenpunkt liegt ungünstig (z. B. im Meer)."
-            + (orsKey ? "" : " Mit einem Schlüssel für openrouteservice (Profil-Menü) folgen die Zwischenpunkte einem Weg über Land.")) : e;
+            + (orsKey ? "" : " Mit einem Schlüssel für openrouteservice (Menü ☰) folgen die Zwischenpunkte einem Weg über Land.")) : e;
       const mid = { lat: (a.lat + c.lat) / 2, lon: (a.lon + c.lon) / 2 };
       const left = await fetchSpan(a, mid, false, profile, depth + 1);
       const right = await fetchSpan(left.end, c, fixedEnd, profile, depth + 1);
@@ -1226,7 +1220,6 @@ function stagesOf(r, stageKm) {
 }
 let calculating = false, planError = null, comparing = false;
 let comparisons = {}, compareErrors = {}, compKey = null, calcToken = 0, compToken = 0;
-let summaryOpen = store.get("tacho.summaryOpen", false);   // Details der Übersicht ausgeklappt
 
 function savePlan() {
   store.set(PLAN_KEY, { start: plan.start, dest: plan.dest, profile: plan.profile, route: plan.route, stageKm: plan.stageKm,
@@ -1264,6 +1257,13 @@ function addVia(p, at) {
   viasChanged({ type: "add", index });
 }
 
+/** Zwischenhalt `i` durch einen anderen Ort ersetzen. */
+function replaceVia(i, p) {
+  const old = plan.vias[i];
+  plan.vias[i] = { name: p.name, lat: p.lat, lon: p.lon };
+  viasChanged({ type: "move", index: i, old });
+}
+
 function removeVia(i) {
   const [old] = plan.vias.splice(i, 1);
   viasChanged({ type: "remove", index: i, old });
@@ -1272,7 +1272,7 @@ function removeVia(i) {
 /** Zwischenhalt geändert (`change`: add/remove/move mit Index und ggf. alter Lage). */
 function viasChanged(change) {
   const old = plan.route;
-  if (plan.rough) { plan.route = null; savePlan(); renderPlan(); showRough(); showMarkers(); return; }
+  if (plan.rough) { plan.route = null; savePlan(); renderPlan(); showRough(); showMarkers(); uncoverPoints(); return; }
   // Mit bestehender Route nur das Stück um den Zwischenhalt neu berechnen.
   if (change && old && old.profile === plan.profile && !calculating) { savePlan(); patchRoute(old, change); return; }
   plan.route = null;
@@ -1515,7 +1515,6 @@ function clearPlan() {
 
 function setWaypoint(role, wp) {
   if (role === "start") plan.start = wp; else plan.dest = wp;
-  if (plan.dest) planOpen = false;   // Ziel steht: Felder einklappen, mehr Platz für die Karte
   autoFit = true;
   savePlan();
   showMarkers();
@@ -1529,7 +1528,11 @@ function setWaypoint(role, wp) {
   if (plan.dest && from && !plan.vias.length && distance(from, plan.dest) > ROUGH_KM * 1000) plan.rough = true;
   plan.route = null;
   savePlan();
-  if (plan.rough) { showRoute(); renderPlan(); showRough(true); return; }
+  if (plan.rough) {
+    calcToken++; calculating = false; planError = null; progress = null;   // laufende Berechnung gilt nicht mehr
+    showPending(null); showRoute(); renderPlan(); showRough(true);
+    return;
+  }
   calculate();
 }
 
@@ -1548,6 +1551,7 @@ function showMarkers() {
     el.className = "viaMark";
     el.textContent = i + 1;
     el.title = v.name;
+    el.setAttribute("aria-label", `Zwischenhalt ${i + 1}: ${v.name}`);
     const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([v.lon, v.lat]).addTo(map);
     let before = null;
     m.on("dragstart", () => { viaDragged = true; before = { lat: v.lat, lon: v.lon }; });
@@ -1636,33 +1640,37 @@ function fitRoute(ifNeeded = false) {
   fitPoints(pts, 17, ifNeeded);
 }
 
-/** Punkte ins Bild holen, frei von den Bedienfeldern oben und unten (bzw. rechts im Querformat). */
+/**
+ * Freie Bereiche der Karte als Ränder { top, bottom, left, right }: `v` = { w, h, lowest } (Größe der Karte,
+ * Oberkante der Quellenangabe), `panel` und `corner` = Rechtecke von Bedienfeld und Menü-Knopf (oder null).
+ */
+function freeAreas(v, panel, corner) {
+  const bottom = v.h - Math.min(panel ? panel.top : v.h, v.lowest) + 16;
+  const beside = corner ? v.w - corner.left + 16 : 24;
+  const top = (corner ? corner.top : 10) + 42;   // Platz für die Nadel über dem Punkt
+  // Über dem Bedienfeld: unter dem Menü-Knopf oder links daneben.
+  const areas = [{ top: (corner ? corner.bottom : 0) + 16, bottom, left: 24, right: 24 },
+                 { top, bottom, left: 24, right: beside }];
+  // Rechts neben dem Bedienfeld (Querformat, breite Bildschirme).
+  if (panel && panel.right < v.w - beside - 220) {
+    areas.push({ top, bottom: v.h - v.lowest + 16, left: panel.right + 16, right: beside });
+  }
+  return areas;
+}
+
+/** Punkte ins Bild holen, frei vom Bedienfeld. */
 function fitPoints(pts, maxZoom, ifNeeded = false) {
   const b = new maplibregl.LngLatBounds();
   pts.forEach((p) => b.extend(p));
   requestAnimationFrame(() => {
     const h = map.getContainer().clientHeight, w = map.getContainer().clientWidth;
-    const box = (el) => (el && !el.hidden && el.offsetParent !== null ? el.getBoundingClientRect() : null);
-    const panel = box($("planPanel")), style = box($("burger"));
-    const sum = box($("summary")), attr = box($("attr"));
-    const lowest = attr ? attr.top : h;
-    // Übersicht rechts (Querformat) oder unten links.
-    const sumRight = sum && sum.left > w / 2, sumLow = sum && !sumRight;
-    const right = sumRight ? w - sum.left + 16 : 24;
-    // Freie Bereiche: (a) zwischen den Feldern oben und unten, (b) rechts neben den Feldern links.
-    const areas = [{
-      top: Math.max(panel ? panel.bottom : 0, style && !sumRight ? style.bottom : 0) + 16,
-      bottom: h - Math.min(sumLow ? sum.top : h, lowest) + 16, left: 24, right,
-    }];
-    const besideX = Math.max(panel ? panel.right : 0, sumLow ? sum.right : 0);
-    if (besideX < w - right - 220) {
-      areas.push({ top: (style && !sumRight ? style.bottom : 0) + 16, bottom: h - lowest + 16, left: besideX + 16, right });
-    }
+    const attr = $("attr").getBoundingClientRect();
+    const areas = freeAreas({ w, h, lowest: attr.top || h }, planBoxRect(), $("burger").getBoundingClientRect());
     // Den Bereich nehmen, in dem die Punkte am größten erscheinen.
     const sw = map.project(b.getSouthWest()), ne = map.project(b.getNorthEast());
     const bw = Math.max(Math.abs(ne.x - sw.x), 1), bh = Math.max(Math.abs(ne.y - sw.y), 1);
     const scale = (a) => Math.min((w - a.left - a.right) / bw, (h - a.top - a.bottom) / bh);
-    const area = areas.filter((a) => w - a.left - a.right > 80 && h - a.top - a.bottom > 80)
+    const area = areas.filter((a) => w - a.left - a.right > 80 && h - a.top - a.bottom > 60)
       .sort((x, y) => scale(y) - scale(x))[0] || { top: 20, bottom: 20, left: 20, right: 20 };
     // Nur bei Bedarf: wenn alles schon im freien Bereich liegt, nichts verändern.
     if (ifNeeded && pts.every((p) => {
@@ -1672,6 +1680,16 @@ function fitPoints(pts, maxZoom, ifNeeded = false) {
     map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
     map.fitBounds(b, { padding: area, bearing: 0, duration: 700, maxZoom });
   });
+}
+
+/** Grobplanung: Das Bedienfeld wächst mit jedem Zwischenhalt. Verdeckt es dadurch einen Punkt, neu einpassen.
+ *  Wer hineingezoomt hat (Punkte außerhalb des Bildschirms), behält seinen Ausschnitt. */
+function uncoverPoints() {
+  const panel = planBoxRect(), pts = planPoints().map((p) => [p.lon, p.lat]);
+  if (!panel || pts.length < 2) return;
+  const at = pts.map((p) => map.project(p)), w = map.getContainer().clientWidth, h = map.getContainer().clientHeight;
+  if (at.some((q) => q.x < 0 || q.x > w || q.y < 0 || q.y > h)) return;
+  if (at.some((q) => q.y > panel.top && q.x > panel.left && q.x < panel.right)) fitPoints(pts, 13);
 }
 
 // --- Langes Drücken (bzw. Rechtsklick) auf die Karte setzt Start oder Ziel ---
@@ -1752,6 +1770,7 @@ $("burger").addEventListener("click", () => {
     ...(mode === "plan" ? [{ label: "🔍 Tour zeigen", disabled: !canTour, action: showTour }] : []),
     { label: `🗾 Karte: ${STYLES[styleId].short} …`, action: () => setTimeout(() => openStyleMenu($("burger")), 0) },
     "-",
+    ...(mode === "plan" ? tourMenu() : []),
     { title: `Track (${km})` },
     { label: recording ? "❚❚ Aufnahme anhalten" : "● Aufnahme fortsetzen", action: toggleRecording },
     { label: "💾 Track als GPX sichern", disabled: track.length < 2, action: saveTrackGpx },
@@ -1759,30 +1778,48 @@ $("burger").addEventListener("click", () => {
   ]);
 });
 
-$("profileBtn").addEventListener("click", () => openMenu($("profileBtn"), [
-  ...PROFILES.map((p) => {
-    const r = comparisons[p.id];
-    return { label: p.name, checked: p.id === plan.profile,
-             sub: r ? `${TRAFFIC[trafficLevel(routeCars(r))].name} · ≈ ${fmtCars(routeCars(r))} · ${fmtKm(routeLength(r))} · ↑ ${Math.round(routeAscent(r))} m`
-                    : compareErrors[p.id] ? "⚠︎ " + shortError(compareErrors[p.id]) : "",
-             action: () => { plan.profile = p.id; savePlan(); calculate(); } };
-  }),
-  "-",
-  { label: comparing ? "Vergleiche …" : "Alle Profile vergleichen", disabled: !plan.dest || comparing, action: compareAll },
-  "-",
-  ...STAGES.map((st) => ({ label: st.name, sub: st.sub, checked: st.km === (plan.stageKm || 0),
-    action: () => { plan.stageKm = st.km; savePlan(); renderPlan(); showStages(); } })),
-  "-",
-  { label: "Grobplanung langer Strecken …", sub: "Luftlinie, Punkte von Hand setzen", action: () => { location.href = "grob.html"; } },
-  { label: "Schlüssel für lange Strecken …",
-    sub: orsKey ? "openrouteservice: hinterlegt" : "openrouteservice: kein Schlüssel",
-    action: () => {
-      const k = prompt("Schlüssel (API-Key) von openrouteservice.org für lange Strecken.\nBleibt nur in diesem Browser gespeichert. Leer lassen zum Entfernen.", orsKey);
-      if (k === null) return;
-      orsKey = k.trim();
-      store.set("tacho.orsKey", orsKey);
-    } },
-]));
+/** Einträge des Menüs ☰ zur geplanten Tour. */
+function tourMenu() {
+  const pts = planPoints(), canSave = plan.route || (plan.rough && pts.length > 1);
+  return [
+    { title: "Tour" },
+    { label: "📂 GPX laden …", sub: "Track → Route; nur Punkte → Grobplanung", action: () => $("gpxFile").click() },
+    { label: plan.rough ? "💾 Punkte als GPX speichern" : "💾 Route als GPX speichern", disabled: !canSave,
+      action: () => saveGpx(fileSafe(pts.length ? `${pts[0].name}-${pts[pts.length - 1].name}` : "route") + ".gpx", planGpx()) },
+    { label: "🔗 Tour als Link teilen", disabled: pts.length < 2, action: shareLink },
+    { label: "🔑 Schlüssel für lange Strecken …", sub: orsKey ? "openrouteservice: hinterlegt" : "openrouteservice: kein Schlüssel",
+      action: editOrsKey },
+    { label: "📏 Grobplanungsseite …", sub: "Luftlinie, Punkte von Hand setzen", action: () => { location.href = "grob.html"; } },
+    { label: "🗑 Tour löschen", disabled: !plan.dest && !plan.start,
+      action: () => { if (confirm("Tour wirklich löschen?")) clearPlan(); } },
+    "-",
+  ];
+}
+
+function editOrsKey() {
+  const k = prompt("Schlüssel (API-Key) von openrouteservice.org für lange Strecken.\nBleibt nur in diesem Browser gespeichert. Leer lassen zum Entfernen.", orsKey);
+  if (k === null) return;
+  orsKey = k.trim();
+  store.set("tacho.orsKey", orsKey);
+}
+
+function openProfileMenu(anchor) {
+  openMenu(anchor, [
+    ...PROFILES.map((p) => {
+      const r = comparisons[p.id];
+      return { label: p.name, checked: p.id === plan.profile,
+               sub: r ? `${TRAFFIC[trafficLevel(routeCars(r))].name} · ≈ ${fmtCars(routeCars(r))} · ${fmtKm(routeLength(r))} · ↑ ${Math.round(routeAscent(r))} m`
+                      : compareErrors[p.id] ? "⚠︎ " + shortError(compareErrors[p.id]) : "",
+               action: () => setProfile(p.id) };
+    }),
+  ]);
+}
+
+function setProfile(id) {
+  plan.profile = id;
+  savePlan();
+  calculate();
+}
 
 // =====================================================================
 // Adresssuche (Photon, freie Ortssuche auf OSM-Basis)
@@ -1795,17 +1832,12 @@ function openSearch(role, viaAt) {
   $("search").hidden = false;
   const input = $("searchInput");
   input.value = "";
-  input.placeholder = role === "start" ? "Start suchen" : role === "via" ? "Zwischenhalt suchen" : "Ziel suchen";
+  input.placeholder = role === "start" ? "Start suchen" : role === "via" || role === "edit" ? "Zwischenhalt suchen" : "Ziel suchen";
   renderResults([]);
   setTimeout(() => input.focus(), 50);
 }
 function closeSearch() { $("search").hidden = true; $("searchInput").blur(); }
 $("searchClose").addEventListener("click", closeSearch);
-$("startField").addEventListener("click", () => openSearch("start"));
-$("planMini").addEventListener("click", () => { planOpen = true; renderPlan(); });
-$("foldPlan").addEventListener("click", () => { planOpen = false; renderPlan(); });
-$("destField").addEventListener("click", () => openSearch("dest"));
-
 $("searchInput").addEventListener("input", () => {
   clearTimeout(searchTimer);
   const q = $("searchInput").value.trim();
@@ -1820,7 +1852,7 @@ async function search(q) {
   const near = searchRole === "via" && pts.length > 1
     ? (k !== null ? { lat: (pts[k].lat + pts[k + 1].lat) / 2, lon: (pts[k].lon + pts[k + 1].lon) / 2 }
                   : { lat: map.getCenter().lat, lon: map.getCenter().lng })
-    : lastFix || start0;
+    : searchRole === "edit" && plan.vias[k] ? plan.vias[k] : lastFix || start0;
   try {
     const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=de&limit=8&lat=${near.lat}&lon=${near.lon}`);
     const json = await res.json();
@@ -1851,6 +1883,7 @@ function renderResults(results, message) {
     closeSearch();
     const wp = { name: r.name, lat: r.lat, lon: r.lon };
     if (searchRole === "via") { addVia(wp, searchViaAt); if (plan.rough) showRough(true); }
+    else if (searchRole === "edit") { replaceVia(searchViaAt, wp); if (plan.rough) showRough(true); }
     else setWaypoint(searchRole, wp);
   }));
   const hint = document.createElement("li");
@@ -1860,12 +1893,11 @@ function renderResults(results, message) {
   ul.appendChild(hint);
 }
 
-$("swap").addEventListener("click", () => {
+function swapEnds() {
   const s = plan.dest, d = plan.start || myPosition();
   plan.start = s; plan.dest = d; plan.vias.reverse(); plan.route = null;
   savePlan(); showMarkers(); showRough(); calculate();
-});
-$("clearPlan").addEventListener("click", clearPlan);
+}
 
 // =====================================================================
 // GPX: Route laden und speichern
@@ -1948,15 +1980,6 @@ function planGpx() {
     + "</trkseg></trk>\n</gpx>\n";
 }
 
-$("gpxPlan").addEventListener("click", () => {
-  const pts = planPoints(), canSave = plan.route || (plan.rough && pts.length > 1);
-  openMenu($("gpxPlan"), [
-    { label: "📂 GPX laden …", sub: "Track → Route; nur Punkte → Grobplanung", action: () => $("gpxFile").click() },
-    { label: plan.rough ? "💾 Punkte als GPX speichern" : "💾 Route als GPX speichern", disabled: !canSave,
-      action: () => saveGpx(fileSafe(pts.length ? `${pts[0].name}-${pts[pts.length - 1].name}` : "route") + ".gpx", planGpx()) },
-    { label: "🔗 Tour als Link teilen", sub: "Start, Ziel, Zwischenhalte und Profil", disabled: pts.length < 2, action: shareLink },
-  ]);
-});
 /** Link teilen (Teilen-Menü), sonst in die Zwischenablage. */
 async function shareLink() {
   const url = planLink(), pts = planPoints();
@@ -2099,6 +2122,7 @@ function showHover(d) {
     }
     info.innerHTML = parts.join("");
     info.hidden = false;
+    sizePlanBox();
   }
 }
 
@@ -2114,7 +2138,16 @@ function hideHover() {
   hover = null;
   if (hoverMarker) hoverMarker.remove();
   $$("#summary .hcur").forEach((c) => (c.hidden = true));
-  $$("#summary .probeInfo").forEach((c) => (c.hidden = true));
+  resetProbeInfo();
+}
+
+/** Ohne markierte Stelle: in „Groß“ ein Hinweis zur Bedienung, sonst nichts. */
+function resetProbeInfo() {
+  const info = $("summary").querySelector(".probeInfo");
+  if (!info) return;
+  info.textContent = "Berühren zeigt die Werte, seitwärts ziehen wählt eine Teilstrecke.";
+  info.hidden = stage < 2;
+  sizePlanBox();
 }
 
 // --- Teilstrecke auswählen: im Höhenprofil (oder den Balken) drücken und seitwärts ziehen ---
@@ -2161,6 +2194,7 @@ function renderSelection() {
       + '<span class="selBtns"><button class="link" data-sel="fit" title="Auswahl auf der Karte zeigen">🔍</button>'
       + '<button class="link" data-sel="clear" title="Auswahl aufheben">✕</button></span>';
     info.hidden = false;
+    sizePlanBox();
   }
 }
 
@@ -2168,6 +2202,7 @@ function clearSelection() {
   sel = null;
   $$("#summary .hsel").forEach((el) => el.remove());
   $$("#summary .selInfo").forEach((c) => (c.hidden = true));
+  sizePlanBox();
   const src = map.getSource && map.getSource("sel");
   if (src) src.setData(emptyLine);
 }
@@ -2227,153 +2262,288 @@ function shortError(msg) {
 const surfaceColor = (s) => SURFACES[s.surface].color;
 const trafficColor = (s) => TRAFFIC[trafficLevel(s.traffic)].color;
 
-/** Übersicht der Grobplanung: Abschnitte mit Luftlinie, Zwischenhalte löschbar, lange Abschnitte mit Nachfrage. */
-function renderRough(sum) {
-  const pts = planPoints();
-  if (pts.length < 2) { sum.innerHTML = '<div class="warn">Eigene Position noch unbekannt. Start bitte selbst wählen.</div>'; return; }
-  let total = 0, longCount = 0, rows = "";
-  for (let i = 1; i < pts.length; i++) {
-    const d = distance(pts[i - 1], pts[i]), long = d > ROUGH_KM * 1000;
-    total += d; if (long) longCount++;
-    rows += `<div class="rleg${long ? " long" : ""}">
-        <span class="rkm">${fmtKm(d)}</span>
-        ${long ? `<span class="rask">Zwischenhalt?</span><button class="btn small" data-via-search="${i - 1}">🔍 Ort suchen</button>` : '<span class="rask"></span>'}
-      </div>`;
-    if (i < pts.length - 1) {
-      rows += `<div class="rpt"><span class="viaMark">${i}</span><span class="name">${esc(pts[i].name)}</span>
-        <button class="link danger" data-via-del="${i - 1}" aria-label="Zwischenhalt löschen">✕</button></div>`;
-    }
-  }
-  const road = total * DETOUR;
-  sum.innerHTML = `
-    <div style="font-weight:700">🗺 Grobplanung</div>
-    <div class="stats">
-      <div class="stat"><b>${fmtKm(total)}</b><small>Luftlinie</small></div>
-      <div class="stat"><b>≈ ${fmtKm(road)}</b><small>Weg (geschätzt)</small></div>
-      ${plan.stageKm ? `<div class="stat"><b>≈ ${Math.max(1, Math.round(road / 1000 / plan.stageKm))}</b><small>${plan.stageKm < 100 ? "Halbtage" : "Tage"}</small></div>` : ""}
-    </div>
-    <div class="rough">
-      <div class="rpt"><span class="viaMark start">S</span><span class="name">${esc(pts[0].name)}</span></div>
-      ${rows}
-      <div class="rpt"><span class="viaMark dest">Z</span><span class="name">${esc(pts[pts.length - 1].name)}</span></div>
-    </div>
-    <div style="font-size:12px;opacity:.75">Auf die Karte tippen setzt einen Zwischenhalt (er wird passend eingereiht).
-      Zwischenhalte lassen sich verschieben und mit ✕ löschen.${longCount ? ` Orange: über ${ROUGH_KM} km Luftlinie.` : ""}</div>
-    <button id="calcRough">🚲 Route berechnen${plan.vias.length ? ` über ${plan.vias.length} Zwischenhalt${plan.vias.length > 1 ? "e" : ""}` : ""}</button>`;
-  sum.querySelectorAll("[data-via-del]").forEach((b) => b.addEventListener("click", () => removeVia(+b.dataset.viaDel)));
-  sum.querySelectorAll("[data-via-search]").forEach((b) => b.addEventListener("click", () => openSearch("via", +b.dataset.viaSearch)));
-  $("calcRough").addEventListener("click", leaveRough);
+// --- Das Bedienfeld beim Planen: drei Stufen ---
+// Die Regeln stehen in reinen Funktionen (ohne DOM) und werden in tests/web/ geprüft.
+
+/** Lage der Planung: "empty" (kein Ziel), "rough" (Grobplanung), "busy", "error" oder "done" (Route da). */
+function planSituation(hasDest, rough, busy, error, hasRoute) {
+  if (!hasDest) return "empty";
+  if (rough) return "rough";
+  if (error) return "error";
+  return busy || !hasRoute ? "busy" : "done";
 }
 
-let planOpen = !plan.dest;   // Start/Ziel aufgeklappt; mit Ziel standardmäßig eingeklappt
+/** Stufe (0 klein, 1 mittel, 2 groß), wenn sich die Lage der Planung ändert. */
+function stageFor(stage, situation) {
+  if (situation === "busy") return stage;                      // während der Berechnung nichts verschieben
+  if (situation === "done") return stage === 2 ? 2 : 0;        // „Groß“ bleibt, etwa beim Vergleichen von Profilen
+  return 1;
+}
+
+/** Stufe nach dem Ziehen um `dy` Pixel (nach oben positiv); weite Wege überspringen eine Stufe. */
+function stageAfterDrag(stage, dy) {
+  const steps = Math.abs(dy) < 30 ? 0 : Math.abs(dy) > 240 ? 2 : 1;
+  return Math.max(0, Math.min(2, stage + (dy > 0 ? steps : -steps)));
+}
+
+/** Größte Höhe des Bedienfelds: Mindestens ein Viertel des Bildschirms bleibt für die Karte. */
+function maxPanelHeight(screenHeight, gapBelow) {
+  return Math.floor(screenHeight * 0.75 - gapBelow);
+}
+
+/**
+ * Sichtbare Teile des Bedienfelds. `q`: { situation, hasDest, imported, vias, far } (`imported`: Route aus GPX,
+ * `vias`: Zahl der Zwischenhalte, `far`: Start und Ziel über 75 km auseinander).
+ */
+function panelParts(stage, q) {
+  const done = q.situation === "done", parts = [q.hasDest ? "title" : "question"];
+  if (q.situation === "error") parts.push("error");
+  if (q.situation === "busy") parts.push("busy");
+  if (q.situation === "rough") parts.push("estimate");
+  if (done) parts.push("stats", q.imported ? "importNote" : stage ? "trafficWord" : "trafficDot");
+  if (done) parts.push("probe");
+  if (stage >= 1) {
+    parts.push("points");
+    if (q.hasDest) parts.push("swap", "addVia");
+    parts.push("profile");
+    if (q.situation === "rough") parts.push("calculate");
+    if (q.situation === "error") parts.push("retry");
+    if (done && (q.vias > 0 || q.far)) parts.push("toRough");
+  }
+  if (stage === 2) {
+    if (done) parts.push("elevation");
+    if (done && !q.imported) parts.push("surface", "traffic");
+    if (done) parts.push("compare");
+    if (q.hasDest) parts.push("stages");
+  }
+  return parts;
+}
+
+const ICONS = {
+  arrow: "M3 11h15M12 5l6 6-6 6", swap: "M7 18V4M3 8l4-4 4 4M15 4v14M11 14l4 4 4-4", x: "M5 5l12 12M17 5L5 17", plus: "M11 4v14M4 11h14",
+  pen: "M4 18l1-4L15 4l3 3L8 17z", bike: "M9 15a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M20 15a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M5.5 15l4-8h5l2 8M9.5 7l3 8h-7",
+};
+const icon = (n) => `<svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
+
+let stage = 1, lastSituation = null;
+let panelDrag = null;      // { y, height, moved } beim Ziehen am Griff
+let panelHeight = 0;       // Zielhöhe, auch während sie sich noch bewegt
+
+/** Lage des Bedienfelds nach der Bewegung (oder null, wenn nicht geplant wird). */
+function planBoxRect() {
+  const box = $("planBox");
+  if (box.hidden) return null;
+  const b = box.getBoundingClientRect();
+  return { left: b.left, right: b.right, bottom: b.bottom, top: b.bottom - (panelHeight || b.height) };
+}
+
+/** Höhe des Bedienfelds an den Inhalt anpassen, mit weichem Übergang. */
+function sizePlanBox() {
+  const box = $("planBox");
+  if (box.hidden || panelDrag) return;
+  const sum = $("summary"), before = box.offsetHeight, scroll = sum.scrollTop;
+  sum.classList.toggle("empty", ![...sum.children].some((c) => !c.hidden));
+  box.style.transition = "none";
+  box.style.maxHeight = maxPanelHeight(innerHeight, innerHeight - box.getBoundingClientRect().bottom) + "px";
+  box.style.height = "auto";
+  panelHeight = box.offsetHeight;
+  box.style.height = before + "px";
+  sum.scrollTop = scroll;
+  void box.offsetHeight;
+  box.style.transition = "";
+  box.style.height = panelHeight + "px";
+}
+
+/** Stufe von Hand ändern und die Tour in den neuen freien Bereich einpassen. */
+function setStage(n) {
+  stage = n;
+  renderPlan();
+  showTour();
+}
+
+function busyText() {
+  const p = progress, sec = p && p.m > 1 ? `Abschnitt ${p.k} von ${p.m}` : "";
+  if (!p) return "Route wird berechnet …";
+  if (p.patch) return "Nur der Teil am Zwischenhalt wird neu berechnet …";
+  if (p.n) return `${sec || "Lange Strecke"}, Teilstück ${p.i} von ${p.n} …`;
+  return sec ? `${sec} wird berechnet …` : "Lange Strecke: Weg über Land wird gesucht …";
+}
+
+function headHTML(has, r) {
+  const from = plan.start ? plan.start.name : "Meine Position";
+  let html = has("title") ? `<div class="title"><span>${esc(from)}</span>${icon("arrow")}<span>${esc(plan.dest.name)}</span></div>`
+    : '<div class="title"><b>Wohin soll es gehen?</b></div>';
+  if (has("busy")) html += `<div class="busy"><i class="spin"></i>${esc(busyText())}</div>`;
+  if (has("error")) html += `<div class="warn">⚠︎ ${esc(planError)}</div>`;
+  if (has("estimate")) {
+    const pts = planPoints();
+    if (pts.length < 2) html += '<div class="warn">Eigene Position noch unbekannt. Start bitte selbst wählen.</div>';
+    else {
+      const total = pts.slice(1).reduce((s, q, i) => s + distance(pts[i], q), 0), road = total * DETOUR;
+      html += `<div class="stats"><div class="stat"><b>≈ ${fmtKm(road)}</b><small>geschätzt</small></div>
+        <div class="stat"><b>${fmtKm(total)}</b><small>Luftlinie</small></div>`
+        + (plan.stageKm ? `<div class="stat"><b>≈ ${Math.max(1, Math.round(road / 1000 / plan.stageKm))}</b><small>${plan.stageKm < 100 ? "Halbtage" : "Tage"}</small></div>` : "")
+        + "</div>";
+    }
+  }
+  if (has("stats")) {
+    const lvl = TRAFFIC[trafficLevel(routeCars(r))];
+    html += `<div class="stats"><div class="stat"><b>${fmtKm(routeLength(r))}</b><small>Strecke</small></div>
+      <div class="stat"><b>↑ ${Math.round(routeAscent(r))} m</b><small>bergauf</small></div>
+      <div class="stat"><b>${fmtDur(r.duration)}</b><small>Fahrzeit</small></div>`
+      + (has("trafficDot") ? `<span class="lvl" role="img" aria-label="Verkehr: ${lvl.name}"><i style="background:${lvl.color}"></i></span>` : "")
+      + (has("trafficWord") ? `<span class="lvl">${lvl.name}<i style="background:${lvl.color}"></i></span>` : "")
+      + "</div>";
+    if (has("importNote")) html += `<div class="note">Aus GPX: ${esc(r.imported)} · Belag und Verkehr unbekannt, Fahrzeit grob (18 km/h)</div>`;
+  }
+  return html;
+}
+
+/** Start, Zwischenhalte und Ziel mit den Luftlinien dazwischen. */
+function pointsHTML(has) {
+  const pts = planPoints(), last = plan.vias.length;
+  const row = (cls, mark, name, action, label, extra) => `<div class="pt"><button class="name${name ? "" : " placeholder"}" data-a="${action}" aria-label="${esc(label)}">
+    <span class="viaMark ${cls}">${mark}</span><span>${esc(name || "Ziel suchen …")}</span></button>${extra}</div>`;
+  const leg = (i) => {
+    if (pts.length < 2) return "";
+    const d = distance(pts[i], pts[i + 1]), long = plan.rough && d > ROUGH_KM * 1000;
+    return `<div class="rleg${long ? " long" : ""}"><span>${fmtKm(d)} Luftlinie</span>${long ? `<button data-a="via" data-i="${i}">Zwischenhalt?</button>` : ""}</div>`;
+  };
+  const start = plan.start ? plan.start.name : "Meine Position";
+  let html = row("start", "S", start, "start", `Start: ${start}, ändern`,
+    has("swap") ? `<button data-a="swap" aria-label="Start und Ziel tauschen">${icon("swap")}</button>` : "");
+  plan.vias.forEach((v, i) => {
+    html += leg(i) + row("", i + 1, v.name, "edit", `Zwischenhalt ${i + 1}: ${v.name}, ändern`,
+      `<button data-a="del" data-i="${i}" aria-label="Zwischenhalt ${esc(v.name)} löschen">${icon("x")}</button>`).replace('data-a="edit"', `data-a="edit" data-i="${i}"`);
+  });
+  if (plan.dest) html += leg(last);
+  return html + row("dest", "Z", plan.dest ? plan.dest.name : "", "dest", plan.dest ? `Ziel: ${plan.dest.name}, ändern` : "Ziel suchen", "");
+}
+
+/** Alle Profile mit ihren Werten; Antippen wählt das Profil (und berechnet es, falls nötig). */
+function compareHTML() {
+  return `<div class="sec">Profile im Vergleich</div><div class="compare">` + PROFILES.map((p) => {
+    const c = comparisons[p.id], on = p.id === plan.profile, lvl = c && !c.imported ? TRAFFIC[trafficLevel(routeCars(c))] : null;
+    return `<button data-a="profile-set" data-id="${p.id}" aria-pressed="${on}"><i class="swatch" style="background:${p.color}"></i>
+      <span class="name">${esc(p.name)}</span>`
+      + (c ? `<span>${fmtKm(routeLength(c))}</span><span>↑ ${Math.round(routeAscent(c))} m</span>`
+          + (lvl ? `<i class="dotc" role="img" aria-label="${lvl.name}" style="background:${lvl.color}"></i>` : "")
+        : `<span class="${compareErrors[p.id] ? "warn" : ""}">${compareErrors[p.id] ? esc(shortError(compareErrors[p.id])) : "–"}</span>`) + "</button>";
+  }).join("") + "</div>"
+    + (PROFILES.every((p) => comparisons[p.id]) ? "" : `<div class="planRow"><button data-a="compare"${comparing ? " disabled" : ""}><span>${comparing ? "Vergleich läuft …" : "Alle Profile berechnen"}</span></button></div>`);
+}
+
+function stagesHTML(r) {
+  let html = '<div class="sec">Etappen</div><div class="seg">' + STAGES.map((st) =>
+    `<button data-a="stage-km" data-km="${st.km}" aria-pressed="${st.km === (plan.stageKm || 0)}">${st.km ? (st.km < 100 ? "Halbtag " : "Tag ") + st.km + " km" : "Keine"}</button>`).join("") + "</div>";
+  if (!r || !plan.stageKm) return html;
+  const list = stagesOf(r, plan.stageKm);
+  if (!list.length) return html + '<div class="small2">Die Tour passt in eine Etappe.</div>';
+  return html + '<div class="stages">' + list.map((st) => `<button data-a="stage" data-i="${st.n - 1}" aria-label="Etappe ${st.n} auf der Karte zeigen"><span class="num">${st.n}</span>
+    <span class="name">${fmtKm(st.km * 1000)}</span><span>↑ ${Math.round(st.ascent)} m</span><span>${fmtDur(st.duration)}</span></button>`).join("") + "</div>";
+}
+
+function bodyHTML(has, r) {
+  let html = "";
+  if (has("points")) html += pointsHTML(has);
+  if (has("profile")) {
+    html += '<div class="planRow">' + (has("addVia") ? `<button data-a="via">${icon("plus")}<span>Zwischenhalt</span></button>` : "")
+      + `<button data-a="profile" aria-label="Profil: ${esc(profileName(plan.profile))}, ändern">${icon("bike")}<span>${esc(profileName(plan.profile))}</span></button></div>`;
+  }
+  if (has("calculate")) html += '<div class="small2">Tippen auf die Karte setzt einen Zwischenhalt.</div><button class="go" data-a="calculate">Route berechnen</button>';
+  if (has("retry")) html += '<button class="go" data-a="retry">Erneut versuchen</button>';
+  if (has("toRough")) html += `<div class="planRow"><button data-a="rough">${icon("pen")}<span>Grob weiterplanen</span></button></div>`;
+  if (has("points") && has("stats")) {
+    if (r.legs > (r.sections || 1)) html += `<div class="small2">In ${r.legs} Teilstücken berechnet (Strecke zu lang für eine Anfrage).</div>`;
+    if (orsWarning) html += `<div class="small2 warn">Leitweg: ${esc(orsWarning)}</div>`;
+  }
+  if (has("elevation")) html += '<div class="sec">Höhenprofil</div>';
+  if (has("probe")) html += '<div class="probeInfo" hidden></div><div class="selInfo" hidden></div>';
+  if (has("elevation")) html += profileHTML(r, null, 90);
+  if (has("surface")) html += '<div class="sec">Belag</div>' + barHTML(r, surfaceColor) + legendHTML(r, (s) => s.surface, (k) => SURFACES[k]);
+  if (has("traffic")) {
+    html += `<div class="sec">Verkehr<span>≈ ${fmtCars(routeCars(r))}, grobe Schätzung</span></div>`
+      + barHTML(r, trafficColor) + legendHTML(r, (s) => trafficLevel(s.traffic), (k) => TRAFFIC[k]);
+  }
+  if (has("compare")) html += compareHTML();
+  if (has("stages")) html += stagesHTML(has("stats") ? r : null);
+  return html;
+}
 
 function renderPlan() {
-  // Eingeklappt: nur „Start → Ziel“ (Tipp klappt auf).
-  const folded = !planOpen && !!plan.dest;
-  $("planPanel").classList.toggle("folded", folded);
-  $("planMini").hidden = !folded;
-  $("foldPlan").hidden = !plan.dest;
-  if (folded) {
-    $("planMini").innerHTML = `<i style="color:#3ec46d">●</i><span>${esc(plan.start ? plan.start.name : "Meine Position")}</span>`
-      + `<span class="arrow">→</span><span>${esc(plan.dest.name)}</span><span class="more">▾</span>`;
-  }
-  // Eingabefelder
-  $("startField").querySelector("span").textContent = plan.start ? plan.start.name : "Meine Position";
-  $("destField").querySelector("span").textContent = plan.dest ? plan.dest.name : "Ziel suchen …";
-  $("destField").classList.toggle("placeholder", !plan.dest);
-  $("profileName").textContent = profileName(plan.profile);
-  const dot = $("profileDot");
-  dot.hidden = !plan.route || !!plan.route.imported;
-  if (plan.route) dot.style.background = TRAFFIC[trafficLevel(routeCars(plan.route))].color;
-  $("swap").disabled = !plan.dest;
-  $("clearPlan").hidden = !plan.dest && !plan.start;
-
-  // Übersicht unten
-  const sum = $("summary");
-  sum.hidden = mode !== "plan" || !(plan.route || calculating || planError || (plan.rough && plan.dest));
-  if (sum.hidden) return;
-  if (plan.rough && !calculating) { renderRough(sum); return; }
-  let html = "";
-  if (calculating) {
-    const sec = progress && progress.m > 1 ? `Abschnitt ${progress.k} von ${progress.m}` : "";
-    html += progress && progress.patch ? "<div>⏳ Nur der Teil am Zwischenhalt wird neu berechnet …</div>"
-      : progress && progress.n ? `<div>⏳ ${sec ? sec + ", " : "Lange Strecke: "}Teilstück ${progress.i} von ${progress.n} wird berechnet …</div>`
-      : progress && progress.m > 1 ? `<div>⏳ ${sec} wird berechnet …</div>`
-      : progress ? "<div>⏳ Lange Strecke: Weg über Land wird gesucht …</div>"
-      : "<div>⏳ Route wird berechnet …</div>";
-  }
-  else if (planError) html += `<div class="warn">⚠︎ ${esc(planError)}</div>` + (plan.dest ? '<div><button class="btn" id="retry">Erneut versuchen</button></div>' : "");
-  const r = plan.route;
-  if (r && !calculating) {
-    const cars = routeCars(r), lvl = TRAFFIC[trafficLevel(cars)];
-    html += `<div class="stats">
-        <div class="stat"><b>${fmtKm(routeLength(r))}</b><small>Strecke</small></div>
-        <div class="stat"><b>↑ ${Math.round(routeAscent(r))} m</b><small>bergauf</small></div>
-        <div class="stat"><b>${fmtDur(r.duration)}</b><small>Fahrzeit</small></div>
-        <button id="details" class="link">${summaryOpen ? "Weniger ▴" : "Details ▾"}</button></div>
-      ${r.imported ? `<div style="font-size:13px;opacity:.85">📄 Aus GPX: ${esc(r.imported)} · Belag und Verkehr unbekannt, Fahrzeit grob (18 km/h)</div>`
-        : `<div class="traffic" style="color:${lvl.color}">🚗 ${esc(lvl.name[0].toUpperCase() + lvl.name.slice(1))} · ≈ ${fmtCars(cars)}<small>grobe Schätzung</small></div>`}
-      <div class="probeInfo" hidden></div><div class="selInfo" hidden></div>`;
-    if (summaryOpen) {
-      html += profileHTML(r, null, 90) + (r.segments.length ? `
-        ${barHTML(r, surfaceColor)}${legendHTML(r, (s) => s.surface, (k) => SURFACES[k])}
-        ${barHTML(r, trafficColor)}${legendHTML(r, (s) => trafficLevel(s.traffic), (k) => TRAFFIC[k])}` : "");
-    } else if (r.segments.length) {
-      // Eingeklappt: nur die beiden Streifen, ohne Legende.
-      html += `${barHTML(r, surfaceColor)}${barHTML(r, trafficColor)}`;
-    }
-    const tried = PROFILES.filter((p) => comparisons[p.id] || compareErrors[p.id]);
-    if (tried.length > 1 || comparing) {
-      if (summaryOpen) {
-        html += `<div class="compare"><div style="opacity:.7;font-weight:600">Vergleich${comparing ? " …" : ""}</div>` +
-          tried.map((p) => {
-            const c = comparisons[p.id];
-            if (!c) return `<button disabled><span>⚠︎</span><span class="name">${esc(p.name)}</span>
-              <span class="warn">${esc(shortError(compareErrors[p.id]))}</span></button>`;
-            const cc = routeCars(c);
-            return `<button data-profile="${p.id}"><span>${p.id === plan.profile ? "◉" : "○"}</span>
-              <i class="swatch" style="background:${p.color}"></i><span class="name">${esc(p.name)}</span><span>${fmtKm(routeLength(c))}</span><span>↑ ${Math.round(routeAscent(c))}</span>
-              <span class="cars"><i class="dotc" style="background:${TRAFFIC[trafficLevel(cc)].color}"></i> ${fmtCars(cc)}</span></button>`;
-          }).join("") + "</div>";
-      } else {
-        html += `<div style="font-size:12px;opacity:.75">Vergleich${comparing ? " läuft …" : `: ${Object.keys(comparisons).length} von ${tried.length} Profilen berechnet`} – unter „Details“</div>`;
-      }
-    }
-    const stages = stagesOf(r, plan.stageKm);
-    if (stages.length) {
-      html += `<div class="stages"><div style="opacity:.7;font-weight:600">${stages.length} ${plan.stageKm < 100 ? "Halbtages" : "Tages"}etappen</div>` +
-        stages.map((st) => `<button data-stage="${st.n}"><span class="num">${st.n}</span>
-          <span class="name">${fmtKm(st.km * 1000)}</span><span>↑ ${Math.round(st.ascent)} m</span><span>${fmtDur(st.duration)}</span></button>`).join("") + "</div>";
-    }
-    if (r.legs > (r.sections || 1)) html += `<div style="font-size:12px;opacity:.6">In ${r.legs} Teilstücken berechnet (Strecke zu lang für eine Anfrage).</div>`;
-    if (orsWarning) html += `<div class="warn" style="font-size:12px">Leitweg: ${esc(orsWarning)}</div>`;
-    if (plan.vias.length || distance(planPoints()[0] || plan.dest, plan.dest) > ROUGH_KM * 1000) {
-      html += `<button class="link" id="toRough" style="align-self:flex-start">✎ Grobplanung bearbeiten${plan.vias.length ? ` (${plan.vias.length} Zwischenhalt${plan.vias.length > 1 ? "e" : ""})` : ""}</button>`;
-    }
-  }
-  sum.innerHTML = html;
-  const toRough = $("toRough");
-  if (toRough) toRough.addEventListener("click", enterRough);
-  const retry = $("retry");
-  if (retry) retry.addEventListener("click", calculate);
-  const details = $("details");
-  if (details) details.addEventListener("click", () => {
-    summaryOpen = !summaryOpen;
-    store.set("tacho.summaryOpen", summaryOpen);
-    renderPlan();
-    fitRoute();
-  });
-  sum.querySelectorAll("[data-stage]").forEach((b) => b.addEventListener("click", () => {
-    const st = stagesOf(plan.route, plan.stageKm)[b.dataset.stage - 1];
-    if (st) fitPoints(plan.route.points.filter((q) => q.dist >= st.from.dist && q.dist <= st.to.dist).map((q) => [q.lon, q.lat]), 17);
-  }));
-  sum.querySelectorAll("[data-profile]").forEach((b) => b.addEventListener("click", () => {
-    plan.profile = b.dataset.profile; savePlan(); calculate();
-  }));
+  const r = plan.route, pts = planPoints();
+  const situation = planSituation(!!plan.dest, plan.rough, calculating, planError, !!r);
+  // Neue Lage (auch: eine andere Route): passende Stufe öffnen.
+  const key = situation === "done" ? "done" + r.id : situation;
+  if (key !== lastSituation) { stage = stageFor(stage, situation); lastSituation = key; }
+  if (mode !== "plan") return;
+  const parts = panelParts(stage, { situation, hasDest: !!plan.dest, imported: !!(r && r.imported), vias: plan.vias.length,
+    far: pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000 });
+  const has = (x) => parts.includes(x);
+  $("planGrip").setAttribute("aria-label", ["Bedienfeld vergrößern", "Alle Details zeigen", "Bedienfeld verkleinern"][stage]);
+  $("planHead").innerHTML = headHTML(has, r);
+  const sum = $("summary"), scroll = sum.scrollTop;
+  sum.innerHTML = bodyHTML(has, r);
+  sum.scrollTop = scroll;
   // Markierte Stelle nach dem Neuzeichnen wieder zeigen, solange es dieselbe Route ist.
-  if (hover && plan.route && hover.id === plan.route.id) showHover(hover.dist); else hideHover();
-  if (sel && plan.route && sel.id === plan.route.id && mode === "plan") renderSelection(); else clearSelection();
+  if (hover && r && hover.id === r.id) showHover(hover.dist); else hideHover();
+  if (sel && r && sel.id === r.id) renderSelection(); else clearSelection();
+  sizePlanBox();
 }
+
+$("summary").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-a]");
+  if (!b) return;
+  const i = b.dataset.i === undefined ? null : +b.dataset.i;
+  switch (b.dataset.a) {
+    case "start": case "dest": openSearch(b.dataset.a); break;
+    case "via": openSearch("via", i); break;
+    case "edit": openSearch("edit", i); break;
+    case "del": removeVia(i); break;
+    case "swap": swapEnds(); break;
+    case "profile": openProfileMenu(b); break;
+    case "profile-set": setProfile(b.dataset.id); break;
+    case "calculate": leaveRough(); break;
+    case "retry": calculate(); break;
+    case "rough": enterRough(); break;
+    case "compare": compareAll(); break;
+    case "stage-km": plan.stageKm = +b.dataset.km; savePlan(); renderPlan(); showStages(); break;
+    case "stage": {
+      const st = stagesOf(plan.route, plan.stageKm)[i];
+      if (st) fitPoints(plan.route.points.filter((q) => q.dist >= st.from.dist && q.dist <= st.to.dist).map((q) => [q.lon, q.lat]), 17);
+    }
+  }
+});
+
+// Ziehen am Griff oder an den Kopfwerten: Das Bedienfeld folgt dem Finger und rastet in einer Stufe ein.
+let panelMoved = false;    // gerade gezogen: der folgende Klick zählt nicht
+for (const el of [$("planGrip"), $("planHead")]) {
+  el.addEventListener("pointerdown", (e) => {
+    panelMoved = false;
+    panelDrag = { y: e.clientY, height: $("planBox").offsetHeight };
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener("pointermove", (e) => {
+    if (!panelDrag) return;
+    const dy = panelDrag.y - e.clientY, box = $("planBox");
+    if (Math.abs(dy) > 6) panelMoved = true;
+    if (!panelMoved) return;
+    box.style.transition = "none";
+    box.style.height = Math.max(76, panelDrag.height + dy) + "px";
+  });
+  el.addEventListener("pointerup", (e) => {
+    if (!panelDrag) return;
+    const dy = panelDrag.y - e.clientY;
+    panelDrag = null;
+    if (!panelMoved) return;
+    const next = stageAfterDrag(stage, dy);
+    if (next !== stage) setStage(next); else sizePlanBox();
+  });
+  el.addEventListener("pointercancel", () => { panelDrag = null; sizePlanBox(); });
+}
+$("planGrip").addEventListener("click", () => { if (!panelMoved) setStage((stage + 1) % 3); panelMoved = false; });
+$("planHead").addEventListener("click", () => { if (!panelMoved && stage === 0) setStage(1); panelMoved = false; });
+addEventListener("resize", () => sizePlanBox());
 
 // =====================================================================
 // Anzeigen: Fahren
@@ -2411,8 +2581,9 @@ function setMode(m) {
   mode = m;
   store.set("tacho.mode", m);
   $("rideTop").hidden = m !== "ride";
-  $("planTop").hidden = m !== "plan";
+  $("planBox").hidden = m !== "plan";
   $("orient").hidden = m !== "ride";
+  if (m === "plan") renderPlan();   // zuerst: das Bedienfeld bestimmt, wo die Karte frei ist
   clearSelection();
   closeMenu();
   if (m === "ride") {
