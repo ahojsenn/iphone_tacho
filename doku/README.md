@@ -29,6 +29,7 @@ Die veröffentlichte Web-App liegt in [`docs/`](../docs/) und ist nicht Teil die
 | [A-004](anforderungen/A-004-planungsmodus-web.md) | Planungsmodus mit einem Bedienfeld (Web-App) | mittel | umgesetzt |
 | [A-005](anforderungen/A-005-planungsmodus-ios.md) | Planungsmodus mit einem Bedienfeld (iOS) | niedrig | offen |
 | [A-006](anforderungen/A-006-planungsmodus-querformat.md) | Planungsmodus im Querformat (Web-App) | niedrig | offen |
+| [A-007](anforderungen/A-007-rueckgaengig.md) | Änderungen an der Tour rückgängig machen (Web-App) | hoch | umgesetzt |
 
 Neue Anforderungen entstehen aus der [Vorlage](anforderungen/_vorlage.md).
 

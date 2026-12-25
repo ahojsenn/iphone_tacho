@@ -251,6 +251,9 @@
         <path d="M13 3 L17 13 L9 13 Z" fill="#ff4b3a"/><path d="M13 23 L17 13 L9 13 Z" fill="#fff"/>
       </svg>
     </button>
+    <button id="undo" class="btn round" aria-label="Letzte Änderung an der Tour rückgängig machen" title="Rückgängig" hidden>
+      <svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><path d="M8 4L3 9l5 5M3 9h10a5 5 0 0 1 0 10H8"/></svg>
+    </button>
   </div>
 
   <!-- Planen: ein Bedienfeld unten -->
@@ -1248,8 +1251,51 @@ function viaInsertIndex(p) {
   return best;
 }
 
+// --- Rückgängig: frühere Fassungen der Tour, samt berechneter Route ---
+const HISTORY_MAX = 20;
+let planHistory = [];
+
+/** Kopie der Tour. Punkte werden kopiert (sie ändern sich beim Ziehen), Routen nur verwiesen (sie ändern sich nie). */
+function copyPlan(p) {
+  const point = (q) => (q ? { name: q.name, lat: q.lat, lon: q.lon } : null);
+  return { start: point(p.start), dest: point(p.dest), vias: p.vias.map(point), profile: p.profile, stageKm: p.stageKm,
+           rough: p.rough, route: p.route };
+}
+
+/** Vor jeder Änderung an der Tour aufrufen. */
+function rememberPlan() {
+  if (!plan.dest && !plan.start) return;
+  planHistory.push({ plan: copyPlan(plan), comparisons: { ...comparisons }, compKey });
+  if (planHistory.length > HISTORY_MAX) planHistory.shift();
+  renderUndo();
+}
+
+function renderUndo() { $("undo").hidden = mode !== "plan" || !planHistory.length; }
+
+function undoPlan() {
+  const last = planHistory.pop();
+  if (!last) return;
+  calcToken++; compToken++;
+  calculating = false; comparing = false; planError = null; progress = null;
+  Object.assign(plan, last.plan);
+  comparisons = last.comparisons; compareErrors = {}; compKey = last.compKey;
+  savePlan(); showPending(null); renderUndo(); renderPlan(); renderRideInfo();
+  autoFit = true;
+  if (plan.rough) { showRoute(); showRough(true); showMarkers(); }
+  else if (plan.route || !plan.dest) { showRough(); showRoute(true); }
+  else { showRoute(); showRough(); calculate(); }      // damals war die Route noch nicht fertig
+}
+$("undo").addEventListener("click", undoPlan);
+
+/** Beim Öffnen der Seite: Was tun mit einer Tour, deren Berechnung unterbrochen wurde? */
+function resumeAction(hasDest, rough, hasRoute, far) {
+  if (!hasDest || rough || hasRoute) return "nothing";
+  return far ? "rough" : "calculate";
+}
+
 /** Zwischenhalt einfügen; `at` = Position in plan.vias (sonst passend eingereiht). */
 function addVia(p, at) {
+  rememberPlan();
   const via = { name: p.name || "Zwischenhalt", lat: p.lat, lon: p.lon };
   const index = at ?? viaInsertIndex(via);
   plan.vias.splice(index, 0, via);
@@ -1259,12 +1305,14 @@ function addVia(p, at) {
 
 /** Zwischenhalt `i` durch einen anderen Ort ersetzen. */
 function replaceVia(i, p) {
+  rememberPlan();
   const old = plan.vias[i];
   plan.vias[i] = { name: p.name, lat: p.lat, lon: p.lon };
   viasChanged({ type: "move", index: i, old });
 }
 
 function removeVia(i) {
+  rememberPlan();
   const [old] = plan.vias.splice(i, 1);
   viasChanged({ type: "remove", index: i, old });
 }
@@ -1506,6 +1554,7 @@ async function compareAll() {
 }
 
 function clearPlan() {
+  rememberPlan();
   calcToken++; compToken++;
   Object.assign(plan, { start: null, dest: null, route: null, vias: [], rough: false });
   comparisons = {}; compareErrors = {}; compKey = null; calculating = false; comparing = false; planError = null;
@@ -1514,6 +1563,7 @@ function clearPlan() {
 }
 
 function setWaypoint(role, wp) {
+  rememberPlan();
   if (role === "start") plan.start = wp; else plan.dest = wp;
   autoFit = true;
   savePlan();
@@ -1554,7 +1604,7 @@ function showMarkers() {
     el.setAttribute("aria-label", `Zwischenhalt ${i + 1}: ${v.name}`);
     const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([v.lon, v.lat]).addTo(map);
     let before = null;
-    m.on("dragstart", () => { viaDragged = true; before = { lat: v.lat, lon: v.lon }; });
+    m.on("dragstart", () => { rememberPlan(); viaDragged = true; before = { lat: v.lat, lon: v.lon }; });
     m.on("drag", () => { const ll = m.getLngLat(); v.lat = ll.lat; v.lon = ll.lng; showRough(); });
     m.on("dragend", () => {
       v.name = "Zwischenhalt"; nameVia(v);
@@ -1665,7 +1715,7 @@ function fitPoints(pts, maxZoom, ifNeeded = false) {
   requestAnimationFrame(() => {
     const h = map.getContainer().clientHeight, w = map.getContainer().clientWidth;
     const attr = $("attr").getBoundingClientRect();
-    const areas = freeAreas({ w, h, lowest: attr.top || h }, planBoxRect(), $("burger").getBoundingClientRect());
+    const areas = freeAreas({ w, h, lowest: attr.top || h }, planBoxRect(), $("corner").getBoundingClientRect());
     // Den Bereich nehmen, in dem die Punkte am größten erscheinen.
     const sw = map.project(b.getSouthWest()), ne = map.project(b.getNorthEast());
     const bw = Math.max(Math.abs(ne.x - sw.x), 1), bh = Math.max(Math.abs(ne.y - sw.y), 1);
@@ -1894,6 +1944,7 @@ function renderResults(results, message) {
 }
 
 function swapEnds() {
+  rememberPlan();
   const s = plan.dest, d = plan.start || myPosition();
   plan.start = s; plan.dest = d; plan.vias.reverse(); plan.route = null;
   savePlan(); showMarkers(); showRough(); calculate();
@@ -1941,6 +1992,7 @@ async function importGpx(file) {
   try { g = parseGpx(await file.text()); }
   catch (e) { alert(e.message || "Die Datei konnte nicht gelesen werden."); return; }
   const base = g.name || file.name.replace(/\.gpx$/i, "");
+  if (g.track.length >= 2 || g.marks.length >= 2) rememberPlan();
   calcToken++; compToken++; calculating = false; comparing = false; planError = null; progress = null;
   if (g.track.length >= 2) {
     // Track: direkt als Route, ohne Neuberechnung.
@@ -2265,12 +2317,14 @@ const trafficColor = (s) => TRAFFIC[trafficLevel(s.traffic)].color;
 // --- Das Bedienfeld beim Planen: drei Stufen ---
 // Die Regeln stehen in reinen Funktionen (ohne DOM) und werden in tests/web/ geprüft.
 
-/** Lage der Planung: "empty" (kein Ziel), "rough" (Grobplanung), "busy", "error" oder "done" (Route da). */
+/** Lage der Planung: "empty" (kein Ziel), "rough" (Grobplanung), "busy", "error", "done" (Route da)
+ *  oder "open" (noch nichts berechnet). */
 function planSituation(hasDest, rough, busy, error, hasRoute) {
   if (!hasDest) return "empty";
   if (rough) return "rough";
   if (error) return "error";
-  return busy || !hasRoute ? "busy" : "done";
+  if (busy) return "busy";
+  return hasRoute ? "done" : "open";
 }
 
 /** Stufe (0 klein, 1 mittel, 2 groß), wenn sich die Lage der Planung ändert. */
@@ -2306,7 +2360,7 @@ function panelParts(stage, q) {
     parts.push("points");
     if (q.hasDest) parts.push("swap", "addVia");
     parts.push("profile");
-    if (q.situation === "rough") parts.push("calculate");
+    if (q.situation === "rough" || q.situation === "open") parts.push("calculate");
     if (q.situation === "error") parts.push("retry");
     if (done && (q.vias > 0 || q.far)) parts.push("toRough");
   }
@@ -2450,7 +2504,7 @@ function bodyHTML(has, r) {
     html += '<div class="planRow">' + (has("addVia") ? `<button data-a="via">${icon("plus")}<span>Zwischenhalt</span></button>` : "")
       + `<button data-a="profile" aria-label="Profil: ${esc(profileName(plan.profile))}, ändern">${icon("bike")}<span>${esc(profileName(plan.profile))}</span></button></div>`;
   }
-  if (has("calculate")) html += '<div class="small2">Tippen auf die Karte setzt einen Zwischenhalt.</div><button class="go" data-a="calculate">Route berechnen</button>';
+  if (has("calculate")) html += (plan.rough ? '<div class="small2">Tippen auf die Karte setzt einen Zwischenhalt.</div>' : "") + '<button class="go" data-a="calculate">Route berechnen</button>';
   if (has("retry")) html += '<button class="go" data-a="retry">Erneut versuchen</button>';
   if (has("toRough")) html += `<div class="planRow"><button data-a="rough">${icon("pen")}<span>Grob weiterplanen</span></button></div>`;
   if (has("points") && has("stats")) {
@@ -2583,6 +2637,7 @@ function setMode(m) {
   $("rideTop").hidden = m !== "ride";
   $("planBox").hidden = m !== "plan";
   $("orient").hidden = m !== "ride";
+  renderUndo();
   if (m === "plan") renderPlan();   // zuerst: das Bedienfeld bestimmt, wo die Karte frei ist
   clearSelection();
   closeMenu();
@@ -2678,6 +2733,13 @@ if (linkPlan) {
   autoFit = true;
   showMarkers();
   if (plan.rough) { renderPlan(); showRough(true); } else calculate();
+} else if (mode === "plan") {
+  // Seite während einer Berechnung neu geladen: kurze Tour neu berechnen, lange erst grob zeigen.
+  const pts = planPoints(), far = plan.vias.length > 0 || (pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000);
+  const action = resumeAction(!!plan.dest, plan.rough, !!plan.route, far);
+  if (action === "rough") enterRough();
+  if (action === "calculate") calculate();
+  if (plan.rough) map.once("load", showTour);
 }
 </script>
 </body>
