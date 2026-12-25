@@ -5,6 +5,10 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-25
 
+- Anforderungen [A-004](anforderungen/A-004-planungsmodus-web.md) (Planungsmodus mit einem Bedienfeld,
+  Web-App) und [A-005](anforderungen/A-005-planungsmodus-ios.md) (dasselbe für iOS) angelegt.
+- Entwurf für A-004 freigegeben und als [Prototyp](entwuerfe/A-004-planungsmodus.html) abgelegt; Querformat als
+  [A-006](anforderungen/A-006-planungsmodus-querformat.md) abgetrennt.
 - Karten auf dem GitHub-Projekt lassen sich über Labels `status:…` am Issue verschieben, siehe
   [arbeitsweise.md](arbeitsweise.md#karten-per-label-verschieben).
 
