@@ -52,8 +52,8 @@ test("maxPanelHeight: mindestens 25 % des Bildschirms bleiben für die Karte", (
 });
 
 test("panelParts: Klein zeigt nur die Kopfwerte mit Farbpunkt", () => {
-  assert.deepEqual(panelParts(SMALL, q("done")), ["title", "stats", "trafficDot", "probe"]);
-  assert.deepEqual(panelParts(SMALL, q("rough")), ["title", "estimate"]);
+  assert.deepEqual(panelParts(SMALL, q("done")), ["title", "profileTag", "stats", "trafficDot", "probe"]);
+  assert.deepEqual(panelParts(SMALL, q("rough")), ["title", "roughTag", "estimate"]);
 });
 
 test("panelParts: Mittel zeigt Punkte, Profil und das Wort zum Verkehr", () => {

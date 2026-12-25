@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-25
 
+- Web-App, lange Touren ([A-008](anforderungen/A-008-lange-touren.md)): Grobplanung benannt, Nachfrage über 200 km ohne
+  Zwischenhalt, Berechnung abbrechen; kleine Ansicht mit Profil und beschriftetem Verkehrspunkt.
 - Web-App: Knopf „Rückgängig“ beim Planen; Neuladen während einer Berechnung führt nicht mehr zu einer endlosen
   Anzeige ([A-007](anforderungen/A-007-rueckgaengig.md)).
 - Web-App: Planungsmodus mit einem Bedienfeld in drei Stufen statt zwei Feldern
