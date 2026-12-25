@@ -33,6 +33,7 @@ Die veröffentlichte Web-App liegt in [`docs/`](../docs/) und ist nicht Teil die
 | [A-008](anforderungen/A-008-lange-touren.md) | Lange Touren und klarere kleine Ansicht (Web-App) | mittel | umgesetzt |
 | [A-009](anforderungen/A-009-aufnahme-und-menue.md) | Aufnahme und Menü verständlicher (Web-App) | mittel | umgesetzt |
 | [A-010](anforderungen/A-010-punkte-auf-der-karte.md) | Zwischenhalte und Etappenenden auf der Karte (Web-App) | mittel | umgesetzt |
+| [A-011](anforderungen/A-011-geteilte-ansicht.md) | Geteilte Ansicht mit Höhenprofil und großer Karte (Web-App) | mittel | umgesetzt |
 
 Neue Anforderungen entstehen aus der [Vorlage](anforderungen/_vorlage.md).
 

@@ -86,7 +86,9 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
   (`?s=lat,lon,Name&v=…&z=…&p=Profil`), beim Öffnen wird die Route neu berechnet.
 - **Fahren:** eigener Zoom (Start: etwa 2 km Kartenbreite, eigenes Zoomen wird gemerkt);
   „Fahrtrichtung oben“ nutzt im Stand den Kompass.
-- **Teilstrecken:** im Höhenprofil drücken und ziehen markiert ein Stück (auch auf der Karte),
+- **Geteilte Ansicht (Web):** Berühren des Höhenprofils in der großen Ansicht zeigt nach dem Loslassen unten nur noch
+  das Profil und oben viel Karte. Wischen fährt die Strecke ab, die Karte wandert mit; der Griff führt zurück.
+- **Teilstrecken:** im Höhenprofil ziehen (Web mit dem Finger: erst kurz halten) markiert ein Stück (auch auf der Karte),
   mit Länge, Höhenmetern, mittlerer Steigung und Fahrzeit; 🔍 zoomt hin, ✕ bzw. Tippen hebt auf.
 - **Kartenkacheln** bleiben auf dem Gerät gespeichert (App: bis 500 MB, Web: Service Worker `sw.js`,
   etwa 6000 Kacheln), älter als 30 Tage werden im Hintergrund erneuert; ohne Netz zeigt die Karte das

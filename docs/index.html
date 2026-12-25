@@ -170,6 +170,10 @@
   .probeInfo { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; font-size:13px; font-weight:600;
                padding:5px 8px; border-radius:8px; background:rgba(255,255,255,.1); }
   .probeInfo[hidden] { display:none; }
+  #summary .probeInfo { min-height:48px; margin-bottom:6px; }
+  /* Beim Berühren des Höhenprofils tritt der Rest zurück */
+  #planHead, #summary > * { transition:opacity .15s; }
+  #planBox.scrub #planHead, #planBox.scrub #summary > :not(.profile):not(.probeInfo):not(.selInfo) { opacity:.12; }
   .probeInfo span { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
   .hoverMark { pointer-events:none; display:flex; flex-direction:column; align-items:center; }
   .hoverMark i { width:14px; height:14px; border-radius:50%; background:#fff; border:3px solid #ff8a1f;
@@ -2320,18 +2324,20 @@ function steepRanges(r) {
 }
 
 /** Höhenprofil als SVG; `pos` markiert die eigene Position (Meter ab Start). Steile Stücke farbig. */
-function profileHTML(r, pos, height) {
-  const pts = r.points.filter((p) => p.ele !== null);
+function profileHTML(r, pos, height, win = null) {
+  let pts = r.points.filter((p) => p.ele !== null);
   if (pts.length < 2) return "";
+  if (win) pts = [pointAtDist(r, win[0]), ...pts.filter((p) => p.dist > win[0] && p.dist < win[1]), pointAtDist(r, win[1])];
   const W = 600, H = height, step = Math.max(1, Math.floor(pts.length / 300));
   const s = pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
   const lo = Math.min(...s.map((p) => p.ele)), hi = Math.max(Math.max(...s.map((p) => p.ele)), lo + 20);
   const floor = lo - (hi - lo) * 0.1, L = routeLength(r) || 1;
-  const X = (d) => (d / L * W).toFixed(1), Y = (e) => (H - (e - floor) / (hi - floor) * H).toFixed(1);
+  const X = (d) => (windowPercent(d, win, L) / 100 * W).toFixed(1), Y = (e) => (H - (e - floor) / (hi - floor) * H).toFixed(1);
   const line = s.map((p, i) => (i ? "L" : "M") + X(p.dist) + "," + Y(p.ele)).join("");
   const marker = pos == null ? "" : `<line x1="${X(pos)}" x2="${X(pos)}" y1="0" y2="${H}" stroke="#fff" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
   // Steile Stücke als farbige Flächen unter der Linie.
-  const steep = steepRanges(r), allPts = r.points.filter((p) => p.ele !== null && p.ele !== undefined);
+  const steep = steepRanges(r).filter((q) => !win || (q.to > win[0] && q.from < win[1]))
+    .map((q) => (win ? { ...q, from: Math.max(q.from, win[0]), to: Math.min(q.to, win[1]) } : q)), allPts = r.points.filter((p) => p.ele !== null && p.ele !== undefined);
   const eleAt = (d) => { const q = pointAtDist(r, d); return q.ele ?? allPts[0].ele; };
   const steepPaths = steep.map((q) => {
     const inner = s.filter((p) => p.dist > q.from && p.dist < q.to);
@@ -2349,7 +2355,7 @@ function profileHTML(r, pos, height) {
     <div class="hcur" hidden></div>
     <span class="lbl" style="left:2px;top:0">${Math.round(hi)} m</span>
     <span class="lbl" style="left:2px;bottom:0">${Math.round(lo)} m</span>
-    <span class="lbl" style="right:2px;bottom:0">${fmtKm(L)}</span></div>${legend}`;
+    <span class="lbl" style="right:2px;bottom:0">${win ? `km ${fmt1(win[0] / 1000)} – ${fmt1(win[1] / 1000)}` : fmtKm(L)}</span></div>${legend}`;
 }
 
 // --- Zeiger: Höhenprofil/Balken ↔ Punkt auf der Karte ---
@@ -2380,7 +2386,7 @@ function showHover(d) {
   hoverMarker.getElement().querySelector("span").textContent =
     fmtKm(d) + (q.ele !== null && q.ele !== undefined ? ` · ${Math.round(q.ele)} m` : "");
   hoverMarker.setLngLat([q.lon, q.lat]).addTo(map);
-  $$("#summary .hcur").forEach((c) => { c.hidden = false; c.style.left = (d / L * 100).toFixed(2) + "%"; });
+  $$("#summary .hcur").forEach((c) => { c.hidden = false; c.style.left = windowPercent(d, winOf(c), L).toFixed(2) + "%"; });
   // Werte an dieser Stelle: Strecke, Höhe, Steigung, Untergrund, Verkehr.
   const info = $("summary").querySelector(".probeInfo");
   if (info) {
@@ -2418,7 +2424,7 @@ function hideHover() {
 function resetProbeInfo() {
   const info = $("summary").querySelector(".probeInfo");
   if (!info) return;
-  info.textContent = "Berühren zeigt die Werte, seitwärts ziehen wählt eine Teilstrecke.";
+  info.textContent = "Wischen fährt die Strecke ab. Gedrückt halten und ziehen wählt eine Teilstrecke.";
   info.hidden = stage < 2;
   sizePlanBox();
 }
@@ -2448,8 +2454,10 @@ function renderSelection() {
   $$("#summary .profile, #summary .bar").forEach((el) => {
     let band = el.querySelector(".hsel");
     if (!band) { band = document.createElement("div"); band.className = "hsel"; el.appendChild(band); }
-    band.style.left = (from / L * 100).toFixed(2) + "%";
-    band.style.width = ((to - from) / L * 100).toFixed(2) + "%";
+    const win = winOf(el), a = windowPercent(from, win, L), b = windowPercent(to, win, L);
+    band.style.left = a.toFixed(2) + "%";
+    band.style.width = (b - a).toFixed(2) + "%";
+    band.hidden = a <= 0 && b >= 100;      // Ausschnitt ist genau die Auswahl
   });
   const a = pointAtDist(r, from), b = pointAtDist(r, to);
   const line = [a, ...r.points.filter((q) => q.dist > from && q.dist < to), b].map((q) => [q.lon, q.lat]);
@@ -2483,34 +2491,84 @@ function clearSelection() {
 $("summary").addEventListener("click", (e) => {
   const b = e.target.closest("[data-sel]");
   if (!b) return;
-  if (b.dataset.sel === "clear") clearSelection();
+  if (b.dataset.sel === "clear") { clearSelection(); if (profileWin) { profileWin = null; renderPlan(); } }
   else if (sel && plan.route) {
     const r = plan.route, pts = r.points.filter((q) => q.dist >= sel.from && q.dist <= sel.to);
     fitPoints([pointAtDist(r, sel.from), ...pts, pointAtDist(r, sel.to)].map((q) => [q.lon, q.lat]), 17);
   }
 });
 
-// Finger (oder Maus) auf bzw. über Höhenprofil und Belag-/Verkehrsbalken.
-// Tippen markiert eine Stelle (bleibt stehen); seitwärts ziehen wählt eine Teilstrecke aus;
-// mit der Maus zeigt schon das Überfahren die Stelle.
-let drag = null;   // { el, from, x, moved }
+// --- Finger (oder Maus) auf Höhenprofil und Balken ---
+// Wischen markiert die Stelle und fährt die Strecke ab. Gedrückt halten und dann ziehen (Maus: gleich ziehen) wählt eine
+// Teilstrecke. Wer das Höhenprofil berührt, bekommt nach dem Loslassen die geteilte Ansicht: Profil unten, Karte groß.
+let split = false;          // geteilte Ansicht
+let profileWin = null;      // gezeigter Ausschnitt des Profils [von, bis] in Metern (null = ganze Route)
+let drag = null;            // { el, from, x, moved, select, timer }
+const HOLD_MS = 400;
+
+/** Meter ab Start an der Stelle `share` (0–1) eines Profils, das den Ausschnitt `win` zeigt (null = 0 bis `L`). */
+function windowDist(share, win, L) {
+  const a = win ? win[0] : 0, b = win ? win[1] : L;
+  return a + (b - a) * Math.min(1, Math.max(0, share));
+}
+
+/** Umgekehrt: Lage von `d` im Ausschnitt in Prozent, auf 0–100 begrenzt. */
+function windowPercent(d, win, L) {
+  const a = win ? win[0] : 0, b = win ? win[1] : L;
+  return Math.min(100, Math.max(0, (d - a) / ((b - a) || 1) * 100));
+}
+
+/** Um wie viele Pixel [x, y] die Karte rücken muss, damit der Punkt `p` im Rechteck `box` liegt. */
+function keepInside(p, box) {
+  const shift = (v, lo, hi) => (lo > hi ? v - (lo + hi) / 2 : v < lo ? v - lo : v > hi ? v - hi : 0);
+  return [shift(p.x, box.left, box.right), shift(p.y, box.top, box.bottom)];
+}
+
+const winOf = (el) => (el.closest(".profile") ? profileWin : null);
 function summaryDist(e, el) {
   const b = el.getBoundingClientRect();
-  return Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * routeLength(plan.route);
+  return windowDist((e.clientX - b.left) / b.width, winOf(el), routeLength(plan.route));
 }
+
+/** Karte mitwandern lassen, ohne den Zoom zu ändern. */
+function followHover() {
+  const panel = planBoxRect();
+  if (!hover || !panel || !plan.route) return;
+  const q = pointAtDist(plan.route, hover.dist), w = map.getContainer().clientWidth;
+  const beside = panel.right < w - 220;      // Querformat: freie Fläche rechts neben dem Bedienfeld
+  const [dx, dy] = keepInside(map.project([q.lon, q.lat]), { left: beside ? panel.right + 50 : 50, right: w - 70, top: 50,
+    bottom: (beside ? panel.bottom : panel.top) - 50 });
+  if (dx || dy) map.panBy([dx, dy], { duration: 0 });
+}
+
+/** Ist die ganze Tour auf dem Bildschirm? Dann hat niemand hineingezoomt und neu einpassen stört nicht. */
+function tourOnScreen() {
+  const w = map.getContainer().clientWidth, h = map.getContainer().clientHeight;
+  return !!plan.route && plan.route.points.every((p) => { const q = map.project([p.lon, p.lat]); return q.x >= 0 && q.x <= w && q.y >= 0 && q.y <= h; });
+}
+
+function markAt(d) { showHover(d); followHover(); }
+
 $("summary").addEventListener("pointerdown", (e) => {
   const el = e.target.closest(".profile, .bar");
   if (!el || !plan.route) return;
-  const d = summaryDist(e, el);
-  drag = { el, from: d, x: e.clientX, moved: false };
-  showHover(d);
+  const d = summaryDist(e, el), mouse = e.pointerType === "mouse";
+  drag = { el, from: d, x: e.clientX, moved: false, select: mouse, timer: null };
+  if (!mouse) drag.timer = setTimeout(() => {
+    if (!drag || drag.moved) return;
+    drag.select = true;
+    const L = routeLength(plan.route), half = (profileWin ? profileWin[1] - profileWin[0] : L) * 0.01;
+    setSelection(Math.max(0, d - half), Math.min(L, d + half));     // sichtbar: jetzt wird ausgewählt
+  }, HOLD_MS);
+  if (el.matches(".profile") && !split) $("planBox").classList.add("scrub");
+  markAt(d);
 });
 $("summary").addEventListener("pointermove", (e) => {
   if (drag && (e.buttons || e.pointerType !== "mouse")) {
     const d = summaryDist(e, drag.el);
-    if (!drag.moved && Math.abs(e.clientX - drag.x) > 8) drag.moved = true;
-    if (drag.moved) setSelection(drag.from, d);
-    showHover(d);
+    if (!drag.moved && Math.abs(e.clientX - drag.x) > 8) { drag.moved = true; clearTimeout(drag.timer); }
+    if (drag.moved && drag.select) setSelection(drag.from, d);
+    markAt(d);
     return;
   }
   if (e.pointerType !== "mouse") return;
@@ -2518,10 +2576,26 @@ $("summary").addEventListener("pointermove", (e) => {
   if (el && plan.route) showHover(summaryDist(e, el)); else hideHover();
 });
 addEventListener("pointerup", () => {
-  if (drag && !drag.moved) clearSelection();   // nur getippt: Auswahl aufheben, Stelle bleibt markiert
+  if (!drag) return;
+  const { el, moved, select, timer } = drag, chosen = moved && select;
+  clearTimeout(timer);
   drag = null;
+  $("planBox").classList.remove("scrub");
+  if (!moved && !split) clearSelection();       // nur getippt: Auswahl aufheben, Stelle bleibt markiert
+  if (!el.matches(".profile")) { sizePlanBox(); return; }
+  if (chosen && sel) profileWin = [sel.from, sel.to];
+  if (split) { renderPlan(); followHover(); return; }      // die Auswahlwerte brauchen Platz
+  const refit = tourOnScreen();
+  split = true;
+  renderPlan();
+  if (refit) showTour(); else followHover();
 });
-addEventListener("pointercancel", () => (drag = null));
+addEventListener("pointercancel", () => {
+  if (drag) clearTimeout(drag.timer);
+  drag = null;
+  $("planBox").classList.remove("scrub");
+  sizePlanBox();
+});
 $("summary").addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse" && !drag) hideHover(); });
 
 /** Kurzform einer Fehlermeldung für Listen. */
@@ -2590,9 +2664,10 @@ function maxPanelHeight(screenHeight, gapBelow) {
 
 /**
  * Sichtbare Teile des Bedienfelds. `q`: { situation, hasDest, imported, vias, far } (`imported`: Route aus GPX,
- * `vias`: Zahl der Zwischenhalte, `far`: Start und Ziel über 75 km auseinander).
+ * `split`: geteilte Ansicht, `vias`: Zahl der Zwischenhalte, `far`: Start und Ziel über 75 km auseinander).
  */
 function panelParts(stage, q) {
+  if (q.split && q.situation === "done") return ["probe", "elevation"];      // geteilte Ansicht
   const done = q.situation === "done", parts = [q.hasDest ? "title" : "question"];
   if (q.situation === "rough") parts.push("roughTag");
   else if (stage === 0 && q.hasDest) parts.push("profileTag");      // größere Stufen haben einen Knopf fürs Profil
@@ -2639,7 +2714,7 @@ function planBoxRect() {
 /** Höhe des Bedienfelds an den Inhalt anpassen, mit weichem Übergang. */
 function sizePlanBox() {
   const box = $("planBox");
-  if (box.hidden || panelDrag) return;
+  if (box.hidden || panelDrag || drag) return;      // nichts darf unter dem Finger wegspringen
   const sum = $("summary"), before = box.offsetHeight, scroll = sum.scrollTop;
   sum.classList.toggle("empty", ![...sum.children].some((c) => !c.hidden));
   box.style.transition = "none";
@@ -2655,9 +2730,11 @@ function sizePlanBox() {
 
 /** Stufe von Hand ändern und die Tour in den neuen freien Bereich einpassen. */
 function setStage(n) {
+  const keepView = split && !tourOnScreen();      // aus der geteilten Ansicht zurück: eigenen Zoom behalten
+  split = false; profileWin = null;
   stage = n;
   renderPlan();
-  showTour();
+  if (keepView) followHover(); else showTour();
 }
 
 function busyText() {
@@ -2669,6 +2746,7 @@ function busyText() {
 }
 
 function headHTML(has, r) {
+  if (!has("title") && !has("question")) return "";
   const from = plan.start ? plan.start.name : "Meine Position";
   let html = has("title") ? `<div class="title"><span>${esc(from)}</span>${icon("arrow")}<span>${esc(plan.dest.name)}</span>`
       + (has("roughTag") ? '<b class="tag">Grobplanung</b>' : "")
@@ -2758,9 +2836,10 @@ function bodyHTML(has, r) {
     if (r.legs > (r.sections || 1)) html += `<div class="small2">In ${r.legs} Teilstücken berechnet (Strecke zu lang für eine Anfrage).</div>`;
     if (orsWarning) html += `<div class="small2 warn">Leitweg: ${esc(orsWarning)}</div>`;
   }
-  if (has("elevation")) html += '<div class="sec">Höhenprofil</div>';
-  if (has("probe")) html += '<div class="probeInfo" hidden></div><div class="selInfo" hidden></div>';
-  if (has("elevation")) html += profileHTML(r, null, 90);
+  if (has("elevation") && !split) html += '<div class="sec">Höhenprofil</div>';
+  if (has("probe")) html += '<div class="probeInfo" hidden></div>';
+  if (has("elevation")) html += profileHTML(r, null, split ? 110 : 90, profileWin);
+  if (has("probe")) html += '<div class="selInfo" hidden></div>';
   if (has("surface")) html += '<div class="sec">Belag</div>' + barHTML(r, surfaceColor) + legendHTML(r, (s) => s.surface, (k) => SURFACES[k]);
   if (has("traffic")) {
     html += `<div class="sec">Verkehr<span>≈ ${fmtCars(routeCars(r))}, grobe Schätzung</span></div>`
@@ -2776,13 +2855,15 @@ function renderPlan() {
   const situation = planSituation(!!plan.dest, plan.rough, calculating, planError, !!r);
   // Neue Lage (auch: eine andere Route): passende Stufe öffnen.
   const key = situation === "done" ? "done" + r.id : situation;
-  if (key !== lastSituation) { stage = stageFor(stage, situation); lastSituation = key; }
+  if (key !== lastSituation) { stage = stageFor(stage, situation); lastSituation = key; split = false; profileWin = null; }
   if (mode !== "plan") return;
-  const parts = panelParts(stage, { situation, hasDest: !!plan.dest, imported: !!(r && r.imported), vias: plan.vias.length,
+  const parts = panelParts(stage, { situation, split, hasDest: !!plan.dest, imported: !!(r && r.imported), vias: plan.vias.length,
     far: pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000 });
   const has = (x) => parts.includes(x);
-  $("planGrip").setAttribute("aria-label", ["Bedienfeld vergrößern", "Alle Details zeigen", "Bedienfeld verkleinern"][stage]);
-  $("planHead").innerHTML = headHTML(has, r);
+  $("planGrip").setAttribute("aria-label", ["Bedienfeld vergrößern", "Alle Details zeigen", "Bedienfeld verkleinern"][split ? 1 : stage]);
+  const head = headHTML(has, r);
+  $("planHead").innerHTML = head;
+  $("planHead").hidden = !head;
   const sum = $("summary"), scroll = sum.scrollTop;
   sum.innerHTML = bodyHTML(has, r);
   sum.scrollTop = scroll;
@@ -2838,12 +2919,12 @@ for (const el of [$("planGrip"), $("planHead")]) {
     const dy = panelDrag.y - e.clientY;
     panelDrag = null;
     if (!panelMoved) return;
-    const next = stageAfterDrag(stage, dy);
-    if (next !== stage) setStage(next); else sizePlanBox();
+    const now = split ? 1 : stage, next = stageAfterDrag(now, dy);      // geteilt: hoch = alle Details, runter = klein
+    if (next !== now) setStage(next); else sizePlanBox();
   });
   el.addEventListener("pointercancel", () => { panelDrag = null; sizePlanBox(); });
 }
-$("planGrip").addEventListener("click", () => { if (!panelMoved) setStage((stage + 1) % 3); panelMoved = false; });
+$("planGrip").addEventListener("click", () => { if (!panelMoved) setStage(split ? 2 : (stage + 1) % 3); panelMoved = false; });
 $("planHead").addEventListener("click", (e) => {
   if (e.target.closest("#cancelCalc")) { cancelCalculation(); return; }
   if (!panelMoved && stage === 0) setStage(1);
