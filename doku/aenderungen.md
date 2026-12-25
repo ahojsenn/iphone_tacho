@@ -3,6 +3,11 @@
 Neueste Einträge oben. Jeder Eintrag nennt Datum, Kurzbeschreibung und, falls vorhanden, betroffene
 Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-Historie übernommen.
 
+## 2026-12-25
+
+- Karten auf dem GitHub-Projekt lassen sich über Labels `status:…` am Issue verschieben, siehe
+  [arbeitsweise.md](arbeitsweise.md#karten-per-label-verschieben).
+
 ## 2026-12-14
 
 - Arbeitsweise festgelegt: [arbeitsweise.md](arbeitsweise.md) mit Ablauf (Backlog bis Fertig),

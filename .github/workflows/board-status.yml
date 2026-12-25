@@ -1,0 +1,45 @@
+name: Board-Status
+
+# Verschiebt eine Karte auf dem GitHub-Projekt „Tacho“, sobald am Issue ein Label „status:…“ gesetzt wird.
+# Fehlt die Karte auf dem Board, wird sie angelegt. Danach entfernt der Job das Label wieder.
+# Beschreibung: doku/arbeitsweise.md, Abschnitt „Karten per Label verschieben“.
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+# Je Issue nacheinander, damit zwei Labels kurz hintereinander sich nicht überholen.
+concurrency:
+  group: board-status-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  verschieben:
+    name: verschieben
+    # Nur der Inhaber löst den Job aus. Er läuft auf einem gehosteten Runner, nie auf dem MacBook.
+    if: github.actor == 'ahojsenn' && startsWith(github.event.label.name, 'status:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Karte verschieben
+        env:
+          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          PROJECT_OWNER: ahojsenn
+          PROJECT_NUMBER: "2"
+          ISSUE_ID: ${{ github.event.issue.node_id }}
+          LABEL: ${{ github.event.label.name }}
+        run: node tools/ci/board-status.mjs
+      - name: Label entfernen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          LABEL: ${{ github.event.label.name }}
+        run: gh issue edit "$ISSUE" --remove-label "$LABEL"
