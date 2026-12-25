@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 
 export const FUNCTIONS = ["distance", "bearing", "climb", "freeAreas",
   "planSituation", "stageFor", "stageAfterDrag", "maxPanelHeight", "panelParts",
-  "copyPlan", "resumeAction"];
+  "copyPlan", "resumeAction", "tourTime", "legCount", "askBeforeCalculating", "cancelAction"];
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const OUT = join(root, "build", "web-logic.mjs");

@@ -84,6 +84,11 @@
   .ico { width:22px; height:22px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   #planHead .title .ico { width:16px; height:16px; opacity:.7; }
   .lvl { margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:13px; align-self:center; }
+  #planHead .tag { margin-left:auto; flex:none; display:inline-flex; align-items:center; gap:5px; padding-left:8px; font-size:14px; }
+  #planHead .tag .ico { width:18px; height:18px; opacity:1; }
+  #planHead .busy span { flex:1; min-width:0; } #planHead .busy button { border:0; border-radius:12px; padding:0 14px;
+    background:rgba(255,255,255,.12); font-size:15px; font-weight:600; }
+  .stat.dot { margin-left:auto; text-align:center; } .stat.dot i { display:inline-block; width:15px; height:15px; border-radius:50%; }
   .lvl i { width:14px; height:14px; border-radius:50%; }
   .pt { display:flex; align-items:center; }
   .pt button { background:none; border:0; padding:0; display:flex; align-items:center; justify-content:center; }
@@ -832,9 +837,9 @@ function newTrack() {
 // Jedes Profil hat eine eigene Linienfarbe, damit sich verglichene Routen auf der Karte unterscheiden.
 const PROFILES = [
   { id: "trekking", name: "Trekking", color: "#7340e6" },
-  { id: "fastbike", name: "Schnell (Rennrad)", color: "#1f6fd1" },
-  { id: "fastbike-lowtraffic", name: "Schnell & autoarm", color: "#0f9e86" },
-  { id: "safety", name: "Ruhig & sicher", color: "#d63384" },
+  { id: "fastbike", name: "Schnell (Rennrad)", short: "Rennrad", color: "#1f6fd1" },
+  { id: "fastbike-lowtraffic", name: "Schnell & autoarm", short: "Autoarm", color: "#0f9e86" },
+  { id: "safety", name: "Ruhig & sicher", short: "Ruhig", color: "#d63384" },
   { id: "gravel", name: "Gravel", color: "#9a5b1f" },
 ];
 const profileOf = (id) => PROFILES.find((p) => p.id === id) || PROFILES[0];
@@ -1446,6 +1451,30 @@ function enterRough() {
   plan.rough = true;
   savePlan(); showPending(null); renderPlan(); showRoute(); showRough(true);
 }
+const ASK_KM = 200;     // längere Abschnitte ohne Zwischenhalt: vor dem Berechnen nachfragen
+
+/** „Route berechnen“: bei sehr langen Abschnitten erst nachfragen, denn das sind viele Anfragen nacheinander. */
+function confirmCalculate() {
+  const pts = planPoints(), kms = pts.slice(1).map((q, i) => distance(pts[i], q) / 1000);
+  if (askBeforeCalculating(kms, ASK_KM)
+    && !confirm(`Die Tour wird in etwa ${legCount(kms, DIRECT_MAX_KM, LEG_KM)} Teilstücken nacheinander berechnet, das dauert.\n\n`
+      + "Mit Zwischenhalten bestimmst du den Weg selbst. Trotzdem jetzt berechnen?")) return;
+  leaveRough();
+}
+
+/** Laufende Berechnung abbrechen. */
+function cancelCalculation() {
+  const action = cancelAction(!!(progress && progress.patch), !!plan.route);
+  if (action === "undo" && planHistory.length) { undoPlan(); return; }
+  if (action === "keep") {
+    calcToken++; calculating = false; progress = null; planError = null;
+    plan.profile = plan.route.profile;
+    savePlan(); showPending(null); renderPlan(); showRoute();
+    return;
+  }
+  enterRough();
+}
+
 function leaveRough() {
   plan.rough = false;
   autoFit = true;
@@ -1512,7 +1541,7 @@ async function calculate() {
   try {
     const guide = Object.values(comparisons)[0];
     const r = await fetchPlanRoute(from, profile, (i, n, k, m) => {
-      if (token !== calcToken) return;
+      if (token !== calcToken) throw new Error("abgebrochen");   // keine weiteren Teilstücke anfragen
       progress = { i, n, k, m }; renderPlan();
     }, guide);
     if (token !== calcToken) return;
@@ -2340,6 +2369,28 @@ function stageAfterDrag(stage, dy) {
   return Math.max(0, Math.min(2, stage + (dy > 0 ? steps : -steps)));
 }
 
+/** Fahrzeit (Sekunden) für die Kopfwerte: ab zehn Stunden nur volle Stunden, damit alles in eine Zeile passt. */
+function tourTime(s) {
+  const m = Math.round(s / 60);
+  if (m < 60) return m + " min";
+  return m >= 600 ? Math.round(m / 60) + " h" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0") + " min";
+}
+
+/** Zahl der Anfragen für Abschnitte dieser Längen (km Luftlinie): bis `direct` km eine, sonst Stücke von `leg` km. */
+function legCount(kms, direct, leg) {
+  return kms.reduce((n, km) => n + (km <= direct ? 1 : Math.max(2, Math.ceil(km / leg))), 0);
+}
+
+/** Vor dem Berechnen nachfragen? Ja, wenn ein Abschnitt ohne Zwischenhalt länger als `limit` km ist. */
+function askBeforeCalculating(kms, limit) {
+  return kms.some((km) => km > limit);
+}
+
+/** Abbrechen: "undo" (Zwischenhalt geändert: vorige Tour zurück), "keep" (bisherige Route behalten) oder "rough". */
+function cancelAction(patching, hasRoute) {
+  return patching ? "undo" : hasRoute ? "keep" : "rough";
+}
+
 /** Größte Höhe des Bedienfelds: Mindestens ein Viertel des Bildschirms bleibt für die Karte. */
 function maxPanelHeight(screenHeight, gapBelow) {
   return Math.floor(screenHeight * 0.75 - gapBelow);
@@ -2351,6 +2402,8 @@ function maxPanelHeight(screenHeight, gapBelow) {
  */
 function panelParts(stage, q) {
   const done = q.situation === "done", parts = [q.hasDest ? "title" : "question"];
+  if (q.situation === "rough") parts.push("roughTag");
+  else if (stage === 0 && q.hasDest) parts.push("profileTag");      // größere Stufen haben einen Knopf fürs Profil
   if (q.situation === "error") parts.push("error");
   if (q.situation === "busy") parts.push("busy");
   if (q.situation === "rough") parts.push("estimate");
@@ -2425,9 +2478,11 @@ function busyText() {
 
 function headHTML(has, r) {
   const from = plan.start ? plan.start.name : "Meine Position";
-  let html = has("title") ? `<div class="title"><span>${esc(from)}</span>${icon("arrow")}<span>${esc(plan.dest.name)}</span></div>`
+  let html = has("title") ? `<div class="title"><span>${esc(from)}</span>${icon("arrow")}<span>${esc(plan.dest.name)}</span>`
+      + (has("roughTag") ? '<b class="tag">Grobplanung</b>' : "")
+      + (has("profileTag") ? `<b class="tag">${icon("bike")}${esc(profileOf(plan.profile).short || profileName(plan.profile))}</b>` : "") + "</div>"
     : '<div class="title"><b>Wohin soll es gehen?</b></div>';
-  if (has("busy")) html += `<div class="busy"><i class="spin"></i>${esc(busyText())}</div>`;
+  if (has("busy")) html += `<div class="busy"><i class="spin"></i><span>${esc(busyText())}</span><button id="cancelCalc">Abbrechen</button></div>`;
   if (has("error")) html += `<div class="warn">⚠︎ ${esc(planError)}</div>`;
   if (has("estimate")) {
     const pts = planPoints();
@@ -2444,8 +2499,8 @@ function headHTML(has, r) {
     const lvl = TRAFFIC[trafficLevel(routeCars(r))];
     html += `<div class="stats"><div class="stat"><b>${fmtKm(routeLength(r))}</b><small>Strecke</small></div>
       <div class="stat"><b>↑ ${Math.round(routeAscent(r))} m</b><small>bergauf</small></div>
-      <div class="stat"><b>${fmtDur(r.duration)}</b><small>Fahrzeit</small></div>`
-      + (has("trafficDot") ? `<span class="lvl" role="img" aria-label="Verkehr: ${lvl.name}"><i style="background:${lvl.color}"></i></span>` : "")
+      <div class="stat"><b>${tourTime(r.duration)}</b><small>Fahrzeit</small></div>`
+      + (has("trafficDot") ? `<div class="stat dot" role="img" aria-label="Verkehr: ${lvl.name}"><b><i style="background:${lvl.color}"></i></b><small>Verkehr</small></div>` : "")
       + (has("trafficWord") ? `<span class="lvl">${lvl.name}<i style="background:${lvl.color}"></i></span>` : "")
       + "</div>";
     if (has("importNote")) html += `<div class="note">Aus GPX: ${esc(r.imported)} · Belag und Verkehr unbekannt, Fahrzeit grob (18 km/h)</div>`;
@@ -2504,7 +2559,7 @@ function bodyHTML(has, r) {
     html += '<div class="planRow">' + (has("addVia") ? `<button data-a="via">${icon("plus")}<span>Zwischenhalt</span></button>` : "")
       + `<button data-a="profile" aria-label="Profil: ${esc(profileName(plan.profile))}, ändern">${icon("bike")}<span>${esc(profileName(plan.profile))}</span></button></div>`;
   }
-  if (has("calculate")) html += (plan.rough ? '<div class="small2">Tippen auf die Karte setzt einen Zwischenhalt.</div>' : "") + '<button class="go" data-a="calculate">Route berechnen</button>';
+  if (has("calculate")) html += (plan.rough ? '<div class="small2">Setz zuerst Zwischenhalte: auf die Karte tippen oder den Ort suchen.</div>' : "") + '<button class="go" data-a="calculate">Route berechnen</button>';
   if (has("retry")) html += '<button class="go" data-a="retry">Erneut versuchen</button>';
   if (has("toRough")) html += `<div class="planRow"><button data-a="rough">${icon("pen")}<span>Grob weiterplanen</span></button></div>`;
   if (has("points") && has("stats")) {
@@ -2557,7 +2612,7 @@ $("summary").addEventListener("click", (e) => {
     case "swap": swapEnds(); break;
     case "profile": openProfileMenu(b); break;
     case "profile-set": setProfile(b.dataset.id); break;
-    case "calculate": leaveRough(); break;
+    case "calculate": confirmCalculate(); break;
     case "retry": calculate(); break;
     case "rough": enterRough(); break;
     case "compare": compareAll(); break;
@@ -2574,6 +2629,7 @@ let panelMoved = false;    // gerade gezogen: der folgende Klick zählt nicht
 for (const el of [$("planGrip"), $("planHead")]) {
   el.addEventListener("pointerdown", (e) => {
     panelMoved = false;
+    if (e.target.closest("#cancelCalc")) return;
     panelDrag = { y: e.clientY, height: $("planBox").offsetHeight };
     el.setPointerCapture(e.pointerId);
   });
@@ -2596,7 +2652,11 @@ for (const el of [$("planGrip"), $("planHead")]) {
   el.addEventListener("pointercancel", () => { panelDrag = null; sizePlanBox(); });
 }
 $("planGrip").addEventListener("click", () => { if (!panelMoved) setStage((stage + 1) % 3); panelMoved = false; });
-$("planHead").addEventListener("click", () => { if (!panelMoved && stage === 0) setStage(1); panelMoved = false; });
+$("planHead").addEventListener("click", (e) => {
+  if (e.target.closest("#cancelCalc")) { cancelCalculation(); return; }
+  if (!panelMoved && stage === 0) setStage(1);
+  panelMoved = false;
+});
 addEventListener("resize", () => sizePlanBox());
 
 // =====================================================================
