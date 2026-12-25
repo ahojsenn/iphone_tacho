@@ -5,8 +5,8 @@ import { tourTime, legCount, askBeforeCalculating, cancelAction, panelParts } fr
 
 test("tourTime: ab zehn Stunden nur volle Stunden", () => {
   assert.equal(tourTime(45 * 60), "45 min");
-  assert.equal(tourTime(2 * 3600 + 5 * 60), "2 h 05 min");
-  assert.equal(tourTime(9 * 3600 + 59 * 60), "9 h 59 min");
+  assert.equal(tourTime(2 * 3600 + 5 * 60), "2:05 h");
+  assert.equal(tourTime(9 * 3600 + 59 * 60), "9:59 h");
   assert.equal(tourTime(10 * 3600 + 20 * 60), "10 h");
   assert.equal(tourTime(52 * 3600 + 40 * 60), "53 h");
 });

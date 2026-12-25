@@ -142,7 +142,7 @@
   #summary.empty { display:none; }
   @media (orientation:landscape), (min-width:700px) { #planBox { margin-left:0; } }
   @media (prefers-reduced-motion:reduce) { #planBox { transition:none; } .spin { animation-duration:3s; } }
-  .stats { display:flex; gap:2px 16px; align-items:flex-start; flex-wrap:wrap; margin-top:3px; }
+  .stats { display:flex; gap:2px 13px; align-items:flex-start; flex-wrap:wrap; margin-top:3px; }
   .stat b { white-space:nowrap; }
   .stat b { display:block; font-size:19px; font-variant-numeric:tabular-nums; }
   .stat small { display:block; opacity:.75; font-size:13px; }
@@ -182,9 +182,23 @@
   .stages button { display:flex; gap:12px; align-items:center; background:none; border:0; color:inherit;
                    font:inherit; font-size:14px; padding:0; text-align:left; cursor:pointer; font-variant-numeric:tabular-nums; }
   .stages .name { flex:1; }
-  .stages .num, .stageMark { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px;
+  .stages .num { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px;
                    border-radius:50%; background:#fff; color:#222; font-size:12px; font-weight:700; }
-  .stageMark { border:2px solid #333; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  /* Etappenende: Fähnchen, der Fuß der Stange steht auf der Route */
+  .stageFlag { width:44px; height:44px; cursor:grab; }
+  .stageFlag i { position:absolute; left:21px; bottom:22px; width:2px; height:34px; background:#222; }
+  .stageFlag span, .stopTag { position:absolute; white-space:nowrap; background:#fff; color:#222; font:700 12px/18px system-ui,sans-serif;
+    padding:0 7px; border:1.5px solid #222; border-radius:0 5px 5px 0; }
+  .stageFlag span { left:22px; bottom:38px; } .stopTag { left:15px; bottom:12px; border-radius:5px; }
+  /* Beim Ziehen mit dem Finger: Nadel darüber, die Spitze zeigt die Stelle */
+  .pin { position:absolute; left:50%; width:52px; margin-left:-26px; pointer-events:none; z-index:3; }
+  .pin svg { display:block; width:52px; height:65px; fill:#2b6fd6; stroke:#fff; stroke-width:2.5; overflow:visible; }
+  .pin b { position:absolute; left:0; right:0; top:11px; text-align:center; color:#fff; font:700 19px/26px system-ui,sans-serif; }
+  .pin span { position:absolute; left:50%; bottom:calc(100% + 6px); transform:translateX(-50%); white-space:nowrap; background:#14181f; color:#fff;
+    font:600 14px/26px system-ui,sans-serif; padding:0 10px; border-radius:8px; }
+  .pin span:empty { display:none; }
+  .maplibregl-marker.lifted { z-index:5; } .viaMark.lifted { background:rgba(43,111,214,.35) !important; color:transparent; border-color:transparent !important; box-shadow:none; }
+  .viaMark.lifted .stopTag, .stageFlag.lifted > i, .stageFlag.lifted > span { visibility:hidden; }
   .viaMark { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%;
              background:#2b6fd6; color:#fff; font-size:12px; font-weight:700; border:2px solid #fff;
              box-shadow:0 1px 4px rgba(0,0,0,.4); flex-shrink:0; cursor:pointer; }
@@ -432,7 +446,7 @@ map.on("load", () => {
   showRough();
   // Grobplanung: Tipp auf die Karte setzt einen Zwischenhalt.
   map.on("click", (e) => {
-    if (mode !== "plan" || !plan.rough || !plan.dest || !$("menu").hidden) return;
+    if (mode !== "plan" || !plan.rough || !plan.dest || !$("menu").hidden || afterPress()) return;
     if (map.queryRenderedFeatures(e.point, { layers: ["alts-hit"] }).length) return;
     addVia({ lat: e.lngLat.lat, lon: e.lngLat.lng });
   });
@@ -458,7 +472,7 @@ map.on("load", () => {
     if (d !== null) { mouseProbe = true; showHover(d); } else if (mouseProbe) { mouseProbe = false; hideHover(); }
   });
   map.on("click", (e) => {
-    if (map.queryRenderedFeatures(e.point, { layers: ["alts-hit"] }).length) return;
+    if (afterPress() || map.queryRenderedFeatures(e.point, { layers: ["alts-hit"] }).length) return;
     const d = routeDistAt(e, 24);
     if (d !== null) showHover(d); else if (mode === "plan" && !plan.rough) hideHover();
   });
@@ -1234,6 +1248,8 @@ function planLink() {
   u.set("z", pointParam(pts[pts.length - 1]));
   u.set("p", plan.profile);
   if (plan.rough) u.set("g", "1");
+  const stops = plan.vias.flatMap((v, i) => (v.stop ? [i] : []));
+  if (stops.length) u.set("h", stops.join(","));     // Zwischenhalte, die Etappenenden sind
   if (plan.stageKm) u.set("e", String(plan.stageKm));
   // Kommas und Leerzeichen lesbar lassen.
   return location.origin + location.pathname + "?" + u.toString().replace(/%2C/g, ",");
@@ -1242,8 +1258,9 @@ function planLink() {
 const linkPlan = (() => {
   const u = new URLSearchParams(location.search), start = parsePoint(u.get("s")), dest = parsePoint(u.get("z"));
   if (!start || !dest) return false;
+  const stops = (u.get("h") || "").split(",").filter(Boolean).map(Number);
   Object.assign(plan, {
-    start, dest, vias: u.getAll("v").map(parsePoint).filter(Boolean),
+    start, dest, vias: u.getAll("v").map(parsePoint).map((v, i) => (v && stops.includes(i) ? { ...v, stop: true } : v)).filter(Boolean),
     profile: u.get("p") || "trekking", rough: u.get("g") === "1", stageKm: +u.get("e") || 0, route: null,
   });
   store.set(PLAN_KEY, plan);
@@ -1259,17 +1276,37 @@ const STAGES = [
   { km: 150, name: "Tagesetappen", sub: "≈ 150 km" },
 ];
 
-/** Route in Etappen von etwa stageKm aufteilen; die letzte darf bis zu einem Drittel länger sein. */
+/**
+ * Enden der Etappen (Meter ab Start) für eine Strecke der Länge `L`: etwa alle `step` Meter, gleichmäßig verteilt;
+ * eine Etappe darf bis zu einem Drittel länger sein. `stops` sind feste Enden (aufsteigend), dazwischen wird neu verteilt.
+ */
+function stageEnds(L, step, stops) {
+  const ends = [];
+  let from = 0;
+  for (const to of [...stops.filter((d) => d > 0 && d < L), L]) {
+    const len = to - from, n = len <= step * 1.33 ? 1 : Math.max(2, Math.round(len / step));
+    for (let i = 1; i <= n; i++) ends.push(from + len * i / n);
+    from = to;
+  }
+  return ends;
+}
+
+/** Meter ab Start der Zwischenhalte, die als Etappenende gesetzt wurden. */
+function stopDistances(r) {
+  if (r !== plan.route) return [];
+  return plan.vias.filter((v) => v.stop).map((v) => r.points[nearestIndex(r, v, 0, r.points.length - 1)].dist).sort((a, b) => a - b);
+}
+
+/** Route in Etappen von etwa stageKm aufteilen, mit festen Enden an den dafür gesetzten Zwischenhalten. */
 function stagesOf(r, stageKm) {
   if (!r || !stageKm) return [];
-  const L = routeLength(r), step = stageKm * 1000;
-  if (L <= step * 1.33) return [];
-  const n = Math.max(2, Math.round(L / step)), out = [];
+  const L = routeLength(r), stops = stopDistances(r), ends = stageEnds(L, stageKm * 1000, stops), n = ends.length, out = [];
+  if (n < 2) return [];
   let prev = r.points[0];
   for (let i = 1; i <= n; i++) {
-    const d = L * i / n;
+    const d = ends[i - 1];
     const end = i === n ? r.points[r.points.length - 1] : r.points.find((q) => q.dist >= d);
-    out.push({ n: i, from: prev, to: end, km: (end.dist - prev.dist) / 1000, ascent: end.ascent - prev.ascent,
+    out.push({ n: i, fixed: stops.includes(d), from: prev, to: end, km: (end.dist - prev.dist) / 1000, ascent: end.ascent - prev.ascent,
                duration: r.duration * (end.dist - prev.dist) / L });
     prev = end;
   }
@@ -1311,7 +1348,7 @@ let planHistory = [];
 
 /** Kopie der Tour. Punkte werden kopiert (sie ändern sich beim Ziehen), Routen nur verwiesen (sie ändern sich nie). */
 function copyPlan(p) {
-  const point = (q) => (q ? { name: q.name, lat: q.lat, lon: q.lon } : null);
+  const point = (q) => (q ? { name: q.name, lat: q.lat, lon: q.lon, ...(q.stop ? { stop: true } : {}) } : null);
   return { start: point(p.start), dest: point(p.dest), vias: p.vias.map(point), profile: p.profile, stageKm: p.stageKm,
            rough: p.rough, route: p.route };
 }
@@ -1341,6 +1378,11 @@ function undoPlan() {
 }
 $("undo").addEventListener("click", undoPlan);
 
+/** Langes Drücken auf die Karte: mit Ziel setzt es sofort einen Zwischenhalt, sonst fragt es nach Start oder Ziel. */
+function longPressAction(hasDest) {
+  return hasDest ? "via" : "ask";
+}
+
 /** Beim Öffnen der Seite: Was tun mit einer Tour, deren Berechnung unterbrochen wurde? */
 function resumeAction(hasDest, rough, hasRoute, far) {
   if (!hasDest || rough || hasRoute) return "nothing";
@@ -1350,7 +1392,7 @@ function resumeAction(hasDest, rough, hasRoute, far) {
 /** Zwischenhalt einfügen; `at` = Position in plan.vias (sonst passend eingereiht). */
 function addVia(p, at) {
   rememberPlan();
-  const via = { name: p.name || "Zwischenhalt", lat: p.lat, lon: p.lon };
+  const via = { name: p.name || "Zwischenhalt", lat: p.lat, lon: p.lon, ...(p.stop ? { stop: true } : {}) };
   const index = at ?? viaInsertIndex(via);
   plan.vias.splice(index, 0, via);
   if (!p.name) nameVia(via);
@@ -1361,7 +1403,7 @@ function addVia(p, at) {
 function replaceVia(i, p) {
   rememberPlan();
   const old = plan.vias[i];
-  plan.vias[i] = { name: p.name, lat: p.lat, lon: p.lon };
+  plan.vias[i] = { name: p.name, lat: p.lat, lon: p.lon, ...(old.stop ? { stop: true } : {}) };
   viasChanged({ type: "move", index: i, old });
 }
 
@@ -1484,15 +1526,21 @@ async function patchRoute(old, change) {
 }
 
 /** Ortsname zu einem Zwischenhalt (Photon, umgekehrte Suche). */
-async function nameVia(via) {
+async function placeName(lat, lon) {
   try {
-    const res = await fetch(`https://photon.komoot.io/reverse?lat=${via.lat}&lon=${via.lon}&lang=de&limit=1`);
+    const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=de&limit=1`);
     const f = (await res.json()).features[0];
-    if (!f) return;
+    if (!f) return null;
     const q = f.properties;
-    via.name = q.city || q.town || q.village || q.name || q.county || "Zwischenhalt";
-    savePlan(); renderPlan(); showMarkers();
-  } catch {}
+    return q.city || q.town || q.village || q.name || q.county || null;
+  } catch { return null; }
+}
+
+async function nameVia(via) {
+  const name = await placeName(via.lat, via.lon);
+  if (!name) return;
+  via.name = name;
+  savePlan(); renderPlan(); showMarkers();
 }
 
 function enterRough() {
@@ -1669,29 +1717,79 @@ const startMarker = new maplibregl.Marker({ color: "#2fb35a" });
 const destMarker = new maplibregl.Marker({ color: "#e0392f" });
 
 let viaMarkers = [], viaDragged = false;
+const LIFT = 64;     // so viele Pixel über dem Finger zeigt die Nadel beim Ziehen die genaue Stelle
+
+/**
+ * Marker verschiebbar machen. Mit dem Finger erscheint über ihm eine Nadel, deren Spitze die Stelle zeigt; mit der Maus
+ * gilt die Stelle unter dem Zeiger. `on`: { start(), move(p), end(p, name) } mit p = { lat, lon }.
+ */
+function dragMarker(m, el, label, on) {
+  let touch = false, timer = null, name = null, at = null, token = 0;
+  el.addEventListener("pointerdown", (e) => { touch = e.pointerType !== "mouse"; });
+  el.addEventListener("touchstart", () => { touch = true; }, { passive: true });
+  const pin = document.createElement("div");
+  pin.className = "pin"; pin.hidden = true;
+  pin.innerHTML = `<span></span><svg viewBox="0 0 40 50" aria-hidden="true"><path d="M20 49C8 33 2 27 2 18a18 18 0 1 1 36 0c0 9-6 15-18 31z"/></svg><b></b>`;
+  pin.querySelector("b").textContent = label;
+  el.appendChild(pin);
+  const place = () => {
+    const q = map.project(m.getLngLat());
+    const ll = map.unproject([q.x, q.y - (touch ? LIFT : 0)]);
+    return { lat: ll.lat, lon: ll.lng };
+  };
+  m.on("dragstart", () => { viaDragged = true; el.classList.toggle("lifted", touch); pin.hidden = !touch; pin.style.bottom = `calc(50% + ${LIFT}px)`; on.start(); });
+  m.on("drag", () => {
+    at = place(); name = null; pin.querySelector("span").textContent = "";
+    clearTimeout(timer);
+    // Kurz stillgehalten: Ortsnamen zeigen.
+    timer = setTimeout(async () => {
+      const mine = ++token, p = at, found = await placeName(p.lat, p.lon);
+      if (mine === token && p === at && found) { name = found; pin.querySelector("span").textContent = found; }
+    }, 500);
+    on.move(at);
+  });
+  m.on("dragend", () => {
+    clearTimeout(timer); token++;
+    el.classList.remove("lifted"); pin.hidden = true;
+    const p = at || place();
+    m.setLngLat([p.lon, p.lat]);
+    on.end(p, name);
+    setTimeout(() => (viaDragged = false), 300);
+  });
+}
 function showMarkers() {
   if (plan.start) startMarker.setLngLat([plan.start.lon, plan.start.lat]).addTo(map); else startMarker.remove();
   if (plan.dest) destMarker.setLngLat([plan.dest.lon, plan.dest.lat]).addTo(map); else destMarker.remove();
   // Zwischenhalte: nummeriert, verschiebbar, Tipp öffnet ein Menü zum Löschen.
   viaMarkers.forEach((m) => m.remove());
+  // Beschriftung „Tag 2“ an Zwischenhalten, die ein Etappenende sind.
+  const stopStage = {}, r = !plan.rough && plan.route;
+  if (mode === "plan" && r && plan.stageKm) {
+    const near = (v) => r.points[nearestIndex(r, v, 0, r.points.length - 1)].dist;
+    const list = stagesOf(r, plan.stageKm);
+    plan.vias.forEach((v, i) => { const st = v.stop && list.find((s) => s.fixed && Math.abs(s.to.dist - near(v)) < 1); if (st) stopStage[i] = stageName(st.n); });
+  }
   viaMarkers = mode !== "plan" ? [] : plan.vias.map((v, i) => {
     const el = document.createElement("div");
     el.className = "viaMark";
     el.textContent = i + 1;
+    if (v.stop && stopStage[i]) { const t = document.createElement("span"); t.className = "stopTag"; t.textContent = stopStage[i]; el.appendChild(t); }
     el.title = v.name;
     el.setAttribute("aria-label", `Zwischenhalt ${i + 1}: ${v.name}`);
     const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([v.lon, v.lat]).addTo(map);
     let before = null;
-    m.on("dragstart", () => { rememberPlan(); viaDragged = true; before = { lat: v.lat, lon: v.lon }; });
-    m.on("drag", () => { const ll = m.getLngLat(); v.lat = ll.lat; v.lon = ll.lng; showRough(); });
-    m.on("dragend", () => {
-      v.name = "Zwischenhalt"; nameVia(v);
-      viasChanged(before ? { type: "move", index: i, old: before } : null);
-      setTimeout(() => (viaDragged = false), 300);
+    dragMarker(m, el, i + 1, {
+      start: () => { rememberPlan(); before = { lat: v.lat, lon: v.lon }; },
+      move: (p) => { v.lat = p.lat; v.lon = p.lon; showRough(); },
+      end: (p, name) => {
+        v.name = name || "Zwischenhalt";
+        if (!name) nameVia(v);
+        viasChanged(before ? { type: "move", index: i, old: before } : null);
+      },
     });
     el.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (viaDragged) return;
+      if (viaDragged || afterPress()) return;     // auch das Loslassen nach langem Drücken trifft den neuen Punkt
       openMenu({ x: e.clientX, y: e.clientY }, [
         { title: `Zwischenhalt ${i + 1}: ${v.name}` },
         { label: "🗑 Zwischenhalt löschen", action: () => removeVia(i) },
@@ -1705,16 +1803,27 @@ const lineOf = (r) => ({ type: "Feature", properties: { profile: r.profile, colo
   geometry: { type: "LineString", coordinates: r.points.map((p) => [p.lon, p.lat]) } });
 
 let stageMarkers = [];
+const stageName = (n) => `${plan.stageKm < 100 ? "Halbtag" : "Tag"} ${n}`;
 function showStages() {
   stageMarkers.forEach((m) => m.remove());
   stageMarkers = [];
   if (mode !== "plan" || !plan.route || plan.rough) return;
   for (const st of stagesOf(plan.route, plan.stageKm).slice(0, -1)) {
+    if (st.fixed) continue;     // dort steht schon der Zwischenhalt
     const el = document.createElement("div");
-    el.className = "stageMark";
-    el.textContent = st.n;
-    el.title = `Ende Etappe ${st.n}`;
-    stageMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([st.to.lon, st.to.lat]).addTo(map));
+    el.className = "stageFlag";
+    el.innerHTML = `<i></i><span>${stageName(st.n)}</span>`;
+    el.title = `Ende von ${stageName(st.n)}: verschieben legt den Ort fest`;
+    el.setAttribute("aria-label", el.title);
+    const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([st.to.lon, st.to.lat]).addTo(map);
+    const r = plan.route, dist = st.to.dist;
+    dragMarker(m, el, st.n, {
+      start: () => {}, move: () => {},
+      // Vor die Zwischenhalte einreihen, die später auf der Route liegen.
+      end: (p, name) => addVia({ ...p, name, stop: true },
+        plan.vias.filter((v) => r.points[nearestIndex(r, v, 0, r.points.length - 1)].dist < dist).length),
+    });
+    stageMarkers.push(m);
   }
 }
 
@@ -1821,29 +1930,42 @@ function uncoverPoints() {
 }
 
 // --- Langes Drücken (bzw. Rechtsklick) auf die Karte setzt Start oder Ziel ---
-let pressTimer = null, pressAt = null;
+let pressTimer = null, pressAt = null, lastTouchAt = 0, pressDoneAt = 0;
 const canvasBox = map.getCanvasContainer();
 canvasBox.addEventListener("touchstart", (e) => {
   clearTimeout(pressTimer);
-  if (mode !== "plan" || e.touches.length !== 1) return;
+  lastTouchAt = Date.now();
+  if (mode !== "plan" || e.touches.length !== 1 || e.target.closest(".maplibregl-marker")) return;
   const t = e.touches[0];
   pressAt = { x: t.clientX, y: t.clientY };
   pressTimer = setTimeout(() => {
     const r = map.getCanvas().getBoundingClientRect();
-    pointMenu(map.unproject([pressAt.x - r.left, pressAt.y - r.top]), pressAt);
+    pressDoneAt = Infinity;      // bis zum Loslassen; der folgende Klick zählt nicht
+    longPress(map.unproject([pressAt.x - r.left, pressAt.y - r.top]), pressAt);
   }, 550);
 }, { passive: true });
 canvasBox.addEventListener("touchmove", (e) => {
   const t = e.touches[0];
   if (pressAt && Math.hypot(t.clientX - pressAt.x, t.clientY - pressAt.y) > 10) clearTimeout(pressTimer);
 }, { passive: true });
-["touchend", "touchcancel"].forEach((ev) => canvasBox.addEventListener(ev, () => clearTimeout(pressTimer), { passive: true }));
+["touchend", "touchcancel"].forEach((ev) => canvasBox.addEventListener(ev, () => {
+  clearTimeout(pressTimer);
+  if (pressDoneAt === Infinity) pressDoneAt = Date.now();
+}, { passive: true }));
+/** Klick, der nur das Ende eines langen Drückens ist? */
+const afterPress = () => Date.now() - pressDoneAt < 700;
 map.on("movestart", () => clearTimeout(pressTimer));
 map.on("contextmenu", (e) => {
-  if (mode !== "plan") return;
+  // Android meldet langes Drücken zusätzlich als Rechtsklick.
+  if (mode !== "plan" || Date.now() - lastTouchAt < 2000) return;
   const r = map.getCanvas().getBoundingClientRect();
-  pointMenu(e.lngLat, { x: e.point.x + r.left, y: e.point.y + r.top });
+  longPress(e.lngLat, { x: e.point.x + r.left, y: e.point.y + r.top });
 });
+
+function longPress(ll, at) {
+  if (longPressAction(!!plan.dest) === "via") addVia({ lat: ll.lat, lon: ll.lng });
+  else pointMenu(ll, at);
+}
 
 function pointMenu(ll, at) {
   const wp = { name: `Punkt ${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`, lat: ll.lat, lon: ll.lng };
@@ -1851,7 +1973,6 @@ function pointMenu(ll, at) {
     { title: "Punkt setzen" },
     { label: "Als Start", action: () => setWaypoint("start", wp) },
     { label: "Als Ziel", action: () => setWaypoint("dest", wp) },
-    ...(plan.dest ? [{ label: "Als Zwischenhalt", action: () => addVia({ lat: wp.lat, lon: wp.lon }) }] : []),
   ]);
 }
 
@@ -1886,7 +2007,8 @@ function openMenu(anchor, items) {
   m.style.top = y + "px";
 }
 function closeMenu() { $("menu").hidden = true; $("menuBack").hidden = true; }
-$("menuBack").addEventListener("click", closeMenu);
+// Das Loslassen nach langem Drücken soll das eben geöffnete Menü nicht gleich wieder schließen.
+$("menuBack").addEventListener("click", () => { if (!afterPress()) closeMenu(); });
 
 function openStyleMenu(anchor) {
   // Bleibt offen, damit man die Karten direkt vergleichen kann.
@@ -2038,7 +2160,7 @@ function renderResults(results, message) {
   const hint = document.createElement("li");
   hint.className = "hint";
   hint.textContent = message || (results.length ? "Suche: Photon / © OpenStreetMap contributors"
-    : "Tipp: Punkte lassen sich auch setzen, indem man lange auf die Karte drückt.");
+    : "Tipp: Langes Drücken auf die Karte setzt auch einen Punkt.");
   ul.appendChild(hint);
 }
 
@@ -2443,7 +2565,7 @@ function stageAfterDrag(stage, dy) {
 function tourTime(s) {
   const m = Math.round(s / 60);
   if (m < 60) return m + " min";
-  return m >= 600 ? Math.round(m / 60) + " h" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0") + " min";
+  return m >= 600 ? Math.round(m / 60) + " h" : Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") + " h";
 }
 
 /** Zahl der Anfragen für Abschnitte dieser Längen (km Luftlinie): bis `direct` km eine, sonst Stücke von `leg` km. */
@@ -2686,7 +2808,7 @@ $("summary").addEventListener("click", (e) => {
     case "retry": calculate(); break;
     case "rough": enterRough(); break;
     case "compare": compareAll(); break;
-    case "stage-km": plan.stageKm = +b.dataset.km; savePlan(); renderPlan(); showStages(); break;
+    case "stage-km": plan.stageKm = +b.dataset.km; savePlan(); renderPlan(); showStages(); showMarkers(); break;
     case "stage": {
       const st = stagesOf(plan.route, plan.stageKm)[i];
       if (st) fitPoints(plan.route.points.filter((q) => q.dist >= st.from.dist && q.dist <= st.to.dist).map((q) => [q.lon, q.lat]), 17);
