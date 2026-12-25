@@ -12,6 +12,7 @@ Die veröffentlichte Web-App liegt in [`docs/`](../docs/) und ist nicht Teil die
 | Datei / Ordner | Inhalt |
 |---|---|
 | [vision.md](vision.md) | Zweck der App, Zielgruppe, Abgrenzung |
+| [arbeitsweise.md](arbeitsweise.md) | Ablauf vom Backlog bis Fertig, Definition of Ready und Done, Tests |
 | [anforderungen/](anforderungen/) | Anforderungen, je eine Datei (A-NNN) |
 | [entscheidungen/](entscheidungen/) | Entscheidungen, je eine Datei (E-NNN) |
 | [aenderungen.md](aenderungen.md) | Änderungsprotokoll, neueste Einträge oben |
@@ -32,7 +33,7 @@ Neue Anforderungen entstehen aus der [Vorlage](anforderungen/_vorlage.md).
 | ID | Titel | Status |
 |---|---|---|
 | [E-001](entscheidungen/E-001-eigener-brouter-server.md) | Eigener BRouter-Server ja oder nein | offen |
-| [E-002](entscheidungen/E-002-lizenz-brouter.md) | Lizenz des BRouter-Codes | offen, zu prüfen |
+| [E-002](entscheidungen/E-002-lizenz-brouter.md) | Lizenz des BRouter-Codes | entschieden: MIT ab Version 1.5.0 |
 
 Neue Entscheidungen entstehen aus der [Vorlage](entscheidungen/_vorlage.md).
 

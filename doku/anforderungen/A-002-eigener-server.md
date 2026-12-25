@@ -24,5 +24,5 @@ Nur ein eigener Server erlaubt eigene Profile ([A-001](A-001-eigenes-profil.md))
 
 - Entscheidungen: [E-001 Eigener BRouter-Server](../entscheidungen/E-001-eigener-brouter-server.md),
   [E-002 Lizenz BRouter](../entscheidungen/E-002-lizenz-brouter.md)
-- Abhängig: [A-003 Zugriffsschutz](A-003-zugriffsschutz.md)
-- Änderungen: noch keine, siehe [Änderungsprotokoll](../aenderungen.md)
+- Freigabe für andere Nutzer erst mit [A-003 Zugriffsschutz](A-003-zugriffsschutz.md)
+- Änderungen: [2026-12-13](../aenderungen.md#2026-12-13)

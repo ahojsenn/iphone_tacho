@@ -3,8 +3,26 @@
 Neueste Einträge oben. Jeder Eintrag nennt Datum, Kurzbeschreibung und, falls vorhanden, betroffene
 Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-Historie übernommen.
 
+## 2026-12-14
+
+- Arbeitsweise festgelegt: [arbeitsweise.md](arbeitsweise.md) mit Ablauf (Backlog bis Fertig),
+  Definition of Ready und Definition of Done.
+- Issue-Vorlagen „Anforderung“ und „Fehler“, Vorlage für Pull Requests, leere Issues abgeschaltet.
+- Test-Pipeline in GitHub Actions: Job `web` (Logik der Web-App mit `node:test`, ohne Build von `docs/`)
+  und Job `ios` (Test-Target `TachoTests` mit Swift Testing, Code Coverage, nur bei Änderungen am
+  Swift-Code oder Xcode-Projekt); Schwellenwerte für die Testabdeckung in arbeitsweise.md.
+- iOS-Tests auf eigenem Runner (`macbook-tacho`) statt auf gehosteten macOS-Runnern, nur für eigene
+  Änderungen aus diesem Repository; Ausweichweg über gehostete Runner per `workflow_dispatch`;
+  Workflows aus Forks laufen erst nach Freigabe. Siehe [arbeitsweise.md](arbeitsweise.md#eigener-runner).
+
 ## 2026-12-13
 
+- Lizenz von BRouter geklärt: [E-002](entscheidungen/E-002-lizenz-brouter.md) entschieden
+  (MIT ab Version 1.5.0, nur solche Versionen verwenden); offene Frage als geklärt markiert.
+- [A-001](anforderungen/A-001-eigenes-profil.md) präzisiert: Profilwerte werden lokal gespeichert,
+  aber bei jeder Routenberechnung an den gewählten BRouter-Server übertragen; die App weist darauf hin.
+- [A-002](anforderungen/A-002-eigener-server.md) präzisiert: Freigabe für andere Nutzer erst mit
+  [A-003](anforderungen/A-003-zugriffsschutz.md).
 - Projektdokumentation unter `doku/` angelegt: Vision, Vorlagen, Anforderungen
   [A-001](anforderungen/A-001-eigenes-profil.md) bis [A-003](anforderungen/A-003-zugriffsschutz.md),
   Entscheidungen [E-001](entscheidungen/E-001-eigener-brouter-server.md) und

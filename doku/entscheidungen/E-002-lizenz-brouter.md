@@ -3,8 +3,8 @@
 | Feld | Wert |
 |---|---|
 | ID | E-002 |
-| Datum | 2026-12-13 (angelegt) |
-| Status | offen, zu prüfen |
+| Datum | 2026-12-13 |
+| Status | entschieden |
 
 ## Kontext
 
@@ -15,23 +15,22 @@ weitergegeben wird.
 
 ## Entscheidung
 
-Noch keine. Die Lizenz wird geprüft, bevor die App oder ein veränderter Server weitergegeben wird.
+BRouter steht seit Version 1.5.0 (30.06.2019) unter der MIT-Lizenz; ältere Versionen stehen unter GPLv3.
+Tacho verwendet nur BRouter ab Version 1.5.0.
 
 ## Begründung
 
-Gilt GPLv3, müssten bei Weitergabe veränderter Teile auch deren Quellen unter GPLv3 offengelegt werden;
-das kann mit der MIT-Lizenz von Tacho kollidieren, falls Code gemischt wird.
-
-Zu prüfen:
-
-- Lizenzdatei und Kopfzeilen im offiziellen BRouter-Repository, auch für ältere Versionen.
-- Lizenz der mitgelieferten Profile (`*.brf`) getrennt vom Code.
-- Ob reine Netzabfragen und eigene Profile überhaupt als Weitergabe zählen.
+Belegt durch die Datei `LICENSE` im Repository
+[abrensch/brouter](https://github.com/abrensch/brouter) und den Eintrag zu Version 1.5.0 in dessen
+`docs/revisions.md`. Der Widerspruch in den Quellen erklärt sich durch den Lizenzwechsel: Angaben zu GPLv3
+beziehen sich auf Versionen vor 1.5.0.
 
 ## Konsequenzen
 
-Bis zur Klärung: kein BRouter-Code im Tacho-Repository, eigene Profile nur als getrennte Dateien mit eigener
-Lizenzangabe, kein veränderter Server wird weitergegeben.
+- Ein eigener Server und eigene Profile sind lizenzrechtlich unkritisch; MIT ist mit der MIT-Lizenz von Tacho vereinbar.
+- Bei Weitergabe von BRouter-Code, auch verändert, bleibt der MIT-Hinweis von BRouter (Urheberrechtsvermerk
+  und Lizenztext) erhalten.
+- Nur BRouter ab Version 1.5.0 verwenden; ältere Versionen (GPLv3) nicht einsetzen und nicht weitergeben.
 
 ## Betroffene Anforderungen
 
