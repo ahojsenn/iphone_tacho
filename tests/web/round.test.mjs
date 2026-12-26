@@ -1,7 +1,7 @@
 // Rundtour (A-017): Name, Meiden des Hinwegs, Stelle auf der Route beim Fahren.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tourName, avoidCircles, locatePass, untangle, distance } from "../../build/web-logic.mjs";
+import { tourName, avoidCircles, locatePass, untangle, passIndices, sharedPart, distance } from "../../build/web-logic.mjs";
 
 const at = (km) => ({ lat: 51 + km / 111.2, lon: 7 });
 /** Gerade nach Norden; `kms` sind die Stützpunkte. */
@@ -77,4 +77,20 @@ test("untangle: ohne Kreuzung bleibt die Reihenfolge", () => {
   assert.equal(untangle(START, []), null);
   assert.equal(untangle(START, RUNDE.slice(0, 2)), null);
   assert.equal(untangle(START, RUNDE.slice(0, 5)), null);
+});
+
+test("passIndices: Punkte der Reihe nach, auch wenn Hin- und Rückweg übereinanderliegen (A-020)", () => {
+  const p = line(0, 1, 2, 3, 2, 1, 0).points;
+  assert.deepEqual(passIndices(p, [at(0), at(3), at(0)]), [0, 3, 6]);
+  assert.deepEqual(passIndices(p, [at(0), at(1), at(3), at(1), at(0)]), [0, 1, 3, 5, 6]);
+  assert.deepEqual(passIndices(p, [at(0), at(2.1), at(0)]).length, 3);
+  assert.equal(passIndices(p.slice(0, 2), [at(0), at(1), at(0)]), null);
+});
+
+test("sharedPart: Anteil auf schon benutzten Wegen entscheidet über einen zweiten Versuch (A-020)", () => {
+  const circles = avoidCircles([line(0, 5)], at(5), at(0));
+  assert.ok(sharedPart(line(5, 0), circles) > 0.5);                                   // derselbe Weg zurück
+  const aside = line(5, 0); aside.points.forEach((q) => (q.lon += 0.01));             // Parallelweg, 700 m daneben
+  assert.equal(sharedPart(aside, circles), 0);
+  assert.equal(sharedPart({ points: [{ ...at(0), dist: 0 }] }, circles), 0);
 });

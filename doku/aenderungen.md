@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-26
 
+- Web-App: Touren mit mehreren Punkten mit einer Anfrage statt vieler berechnen
+  ([A-020](anforderungen/A-020-schneller-berechnen.md)).
 - Web-App: GPX-Dateien enthalten die Punkte der Tour und stellen sie beim Laden wieder her
   ([A-019](anforderungen/A-019-gpx-wegpunkte.md)).
 - Web-App: Rundtour ohne Kreuzung sortieren

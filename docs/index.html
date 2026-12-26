@@ -1042,10 +1042,15 @@ function carsPerMinute(t) {
            secondary: 8, primary: 15, trunk: 25, motorway: 25 }[h.replace("_link", "")] ?? 0.5;
 }
 
+const BUSY = "Der Routenserver ist gerade ausgelastet. Bitte in ein paar Sekunden erneut versuchen.";
+const STOPS = /ausgelastet|Keine Verbindung|abgebrochen/;      // hier hilft kein anderer Versuch
 function brouterMessage(text) {
+  // Bei Andrang bricht der Server die älteste Berechnung ab, auch kurz nach ihrem Beginn. Das liegt nicht an der Strecke.
+  const killed = /killed.*after (\d+) seconds/i.exec(text);
+  if (killed && +killed[1] < 5) return BUSY;
   if (text.includes("no track found")) return "Keine Route gefunden. Liegen Start und Ziel an befahrbaren Wegen?";
   if (/watchdog|killed/i.test(text)) return "Die Strecke ist für den öffentlichen Routenserver zu lang (Rechenzeit über 7 s). Kürzere Teilstrecken planen oder ein anderes Profil wählen.";
-  if (/retry later/i.test(text)) return "Der Routenserver ist gerade ausgelastet. Bitte in ein paar Sekunden erneut versuchen.";
+  if (/retry later/i.test(text)) return BUSY;
   if (text.includes("not mapped") || text.includes("operating outside")) return "Start oder Ziel liegt außerhalb des Gebiets, das der Routenserver kennt.";
   return text.trim() || "Keine Antwort vom Routenserver.";
 }
@@ -1105,17 +1110,17 @@ async function orsGuide(from, to, profile) {
  * dann in Teilstücken von etwa LEG_KM Luftlinie, nacheinander, und zusammengesetzt.
  * Die Zwischenpunkte liegen auf einer schon bekannten Route (guide), sonst auf der Luftlinie.
  */
-async function fetchRoute(from, to, profile, onProgress, guide, avoid) {
+async function fetchRoute(from, to, profile, onProgress, guide, avoid, alive) {
   const km = distance(from, to) / 1000;
   if (km <= DIRECT_MAX_KM) {
     if (avoid && avoid.length) {
-      try { return await fetchLeg(from, to, profile, avoid); }
+      try { return await fetchLeg([from, to], profile, avoid, alive); }
       catch (e) {      // Mag der Server das Meiden nicht, dann ohne
-        if (/ausgelastet|Keine Verbindung/.test(e.message)) throw e;
+        if (STOPS.test(e.message)) throw e;
         console.warn("Rückweg ohne Meiden:", e.message);
       }
     }
-    try { return await fetchLeg(from, to, profile); }
+    try { return await fetchLeg([from, to], profile, null, alive); }
     catch (e) { if (!isTooLong(e)) throw e; }
   }
   // Ohne bekannte Route: Leitweg über Land holen, falls ein Schlüssel hinterlegt ist.
@@ -1142,7 +1147,7 @@ async function fetchRoute(from, to, profile, onProgress, guide, avoid) {
   let cur = from;
   for (let i = 0; i < n; i++) {
     if (onProgress) onProgress(i + 1, n);
-    const res = await fetchSpan(cur, vias[i + 1], i === n - 1, profile, 0);
+    const res = await fetchSpan(cur, vias[i + 1], i === n - 1, profile, 0, alive);
     legs.push(...res.legs);
     cur = res.end;
   }
@@ -1162,18 +1167,18 @@ function offsetAcross(a, b, km) {
  * findet er b nicht (Meer, Sperrgebiet) und darf b sich bewegen, wird b seitlich versetzt.
  * Liefert die Teilstücke und den tatsächlich erreichten Endpunkt.
  */
-async function fetchSpan(a, b, fixedEnd, profile, depth) {
+async function fetchSpan(a, b, fixedEnd, profile, depth, alive) {
   const candidates = [b, ...(fixedEnd ? [] : NUDGE_KM.map((km) => offsetAcross(a, b, km)))];
   for (const c of candidates) {
-    try { return { legs: [await fetchLeg(a, c, profile)], end: c }; }
+    try { return { legs: [await fetchLeg([a, c], profile, null, alive)], end: c }; }
     catch (e) {
       if (isUnroutable(e) && c !== candidates[candidates.length - 1]) continue;
       if (!isTooLong(e) || depth >= 4) throw isUnroutable(e) && !fixedEnd
         ? new Error("Keine Route gefunden: Ein automatischer Zwischenpunkt liegt ungünstig (z. B. im Meer)."
             + (orsKey ? "" : " Mit einem Schlüssel für openrouteservice (Menü ☰) folgen die Zwischenpunkte einem Weg über Land.")) : e;
       const mid = { lat: (a.lat + c.lat) / 2, lon: (a.lon + c.lon) / 2 };
-      const left = await fetchSpan(a, mid, false, profile, depth + 1);
-      const right = await fetchSpan(left.end, c, fixedEnd, profile, depth + 1);
+      const left = await fetchSpan(a, mid, false, profile, depth + 1, alive);
+      const right = await fetchSpan(left.end, c, fixedEnd, profile, depth + 1, alive);
       return { legs: [...left.legs, ...right.legs], end: right.end };
     }
   }
@@ -1245,23 +1250,32 @@ function findSpike(prev, next, back = 150000, fwd = 150000) {
   return best;
 }
 
-/** Wie fetchLegOnce; ist der Server ausgelastet, nach 4, 8, 16 s erneut versuchen. */
+const SHORT_KM = 20;      // so kurze Strecken sind nie „zu lang“: Bricht der Server sie ab, ist er ausgelastet
+let serverBusy = false;   // für die Anzeige: Es wird auf den Server gewartet
+
+/** Wie fetchLegOnce; ist der Server ausgelastet, nach 2, 4, 8, 16 s erneut versuchen. `alive`: Wird das Ergebnis noch gebraucht? */
 let lastRequestAt = 0;
-async function fetchLeg(from, to, profile, avoid) {
-  for (let wait = 4000; ; wait *= 2) {
+async function fetchLeg(pts, profile, avoid, alive) {
+  const pause = async (ms) => { await sleep(ms); if (alive && !alive()) throw new Error("abgebrochen"); };
+  const setBusy = (on) => { if (serverBusy !== on) { serverBusy = on; if (calculating) renderPlan(); } };
+  for (let wait = 2000; ; wait *= 2) {
     // Mindestens 2 s zwischen zwei Anfragen, damit der öffentliche Server nicht bremst.
     const gap = lastRequestAt + 2000 - Date.now();
-    if (gap > 0) await sleep(gap);
+    if (gap > 0) await pause(gap);
     lastRequestAt = Date.now();
-    try { return await fetchLegOnce(from, to, profile, avoid); }
-    catch (e) { if (!/ausgelastet/.test(e.message) || wait > 16000) throw e; }
-    await sleep(wait);
+    try { const r = await fetchLegOnce(pts, profile, avoid); setBusy(false); return r; }
+    catch (e) {
+      const busy = /ausgelastet/.test(e.message) || (isTooLong(e) && airKm(pts) < SHORT_KM);
+      if (!busy || wait > 16000) { setBusy(false); throw busy ? new Error(BUSY) : e; }
+    }
+    setBusy(true);
+    await pause(wait);
   }
 }
 
-/** Eine Anfrage an brouter.de, mit Höhen, Belag und Verkehr je Abschnitt. */
-async function fetchLegOnce(from, to, profile, avoid) {
-  const url = `https://brouter.de/brouter?lonlats=${from.lon},${from.lat}|${to.lon},${to.lat}`
+/** Eine Anfrage an brouter.de über alle Punkte `pts`, mit Höhen, Belag und Verkehr je Abschnitt. */
+async function fetchLegOnce(pts, profile, avoid) {
+  const url = `https://brouter.de/brouter?lonlats=${pts.map((q) => `${q.lon},${q.lat}`).join("|")}`
     + `&profile=${encodeURIComponent(profile)}&alternativeidx=0&format=geojson`
     // Kreise mit Gewicht: Wege darin sind nicht verboten, zählen aber mehrfach.
     + (avoid ? "&nogos=" + avoid.map((c) => `${c.lon.toFixed(5)},${c.lat.toFixed(5)},${c.r},${AVOID_WEIGHT}`).join("|") : "");
@@ -1711,10 +1725,13 @@ async function patchRoute(old, change) {
   renderPlan();
   showPending(via ? [P1, via, P2] : [P1, P2]);
   try {
-    const stops = via ? [P1, via, P2] : [P1, P2], pieces = [];
-    for (let j = 1; j < stops.length; j++) {
+    const stops = via ? [P1, via, P2] : [P1, P2], alive = () => token === calcToken;
+    const near = stops.some((q, j) => j && distance(stops[j - 1], q) < 25);
+    const pieces = near ? [] : await fetchSections(stops, profile, null, undefined, alive);
+    if (token !== calcToken) return;
+    for (let j = 1; near && j < stops.length; j++) {
       if (distance(stops[j - 1], stops[j]) < 25) continue;
-      pieces.push(await fetchRoute(stops[j - 1], stops[j], profile));
+      pieces.push(await fetchRoute(stops[j - 1], stops[j], profile, null, undefined, null, alive));
       if (token !== calcToken) return;
     }
     // Ohne neues Stück (Stichfahrt zum gelöschten Zwischenhalt): alte Route davor und danach direkt verbinden.
@@ -1823,33 +1840,110 @@ function prepareComparisons(from, to) {
  * An selbst gesetzten Zwischenhalten wird nichts herausgeschnitten.
  * Rundtour: Jeder Abschnitt meidet die vorherigen, damit es auf anderem Weg zurückgeht.
  */
-async function fetchPlanRoute(from, profile, onProgress, guide) {
-  const pts = [from, ...plan.vias, plan.dest], parts = [], m = pts.length - 1;
-  for (let k = 1; k <= m; k++) {
-    // Abschnitte, die sich nicht geändert haben, kommen aus dem Speicher:
-    // Neuer oder gelöschter Zwischenhalt → nur die Abschnitte daneben werden neu berechnet.
-    const avoid = plan.round && k > 1 ? avoidCircles(parts, pts[k - 1], pts[k]) : null;
-    const key = sectionKey(pts[k - 1], pts[k], profile) + (avoid ? "|" + parts.map((q) => q.id).join() : "");
-    let part = sectionCache.get(key);
-    if (part) { sectionCache.delete(key); }
-    else {
-      if (onProgress && m > 1) onProgress(0, 0, k, m);
-      part = await fetchRoute(pts[k - 1], pts[k], profile,
-        onProgress ? (i, n) => onProgress(i, n, k, m) : null, m === 1 ? guide : undefined, avoid);
-    }
-    sectionCache.set(key, part);
-    while (sectionCache.size > SECTION_CACHE_MAX) sectionCache.delete(sectionCache.keys().next().value);
-    parts.push(part);
+async function fetchPlanRoute(from, profile, onProgress, guide, alive) {
+  const pts = [from, ...plan.vias, plan.dest], m = pts.length - 1, round = plan.round;
+  const keys = pts.slice(1).map((q, k) => sectionKey(pts[k], q, profile));
+  // Abschnitte, die sich nicht geändert haben, kommen aus dem Speicher; fehlende Nachbarn kommen zusammen.
+  const parts = keys.map((key) => recall(key));
+  for (let k = 0; k < m; k++) {
+    if (parts[k]) continue;
+    let end = k + 1;
+    while (end < m && !parts[end] && airKm(pts.slice(k, end + 2)) <= BATCH_KM) end++;
+    if (onProgress && m > 1) onProgress(0, 0, end - k > 1 ? 0 : k + 1, m);
+    const got = await fetchSections(pts.slice(k, end + 1), profile, onProgress ? (i, c, sub) => onProgress(i, c, k + 1 + sub, m) : null,
+      m === 1 ? guide : undefined, alive);
+    got.forEach((part, d) => { parts[k + d] = part; remember(keys[k + d], part); });
   }
   if (m === 1) return parts[0];
+  // Rundtour: Was auf schon benutzten Wegen läuft, noch einmal mit Meiden anfragen.
+  for (let k = 1; round && k < m; k++) {
+    const avoid = avoidCircles(parts.slice(0, k), pts[k], pts[k + 1]);
+    if (sharedPart(parts[k], avoid) < SHARED_MIN) continue;
+    const key = keys[k] + "|" + parts.slice(0, k).map((q) => q.id).join();
+    let other = recall(key);
+    if (!other) {
+      if (onProgress) onProgress(0, 0, k + 1, m, true);
+      other = await fetchRoute(pts[k], pts[k + 1], profile, null, undefined, avoid, alive);
+      remember(key, other);
+    }
+    parts[k] = other;
+  }
   const r = joinLegs(parts, profile, false);
-  r.legs = parts.reduce((n, q) => n + (q.legs || 1), 0);
+  r.legs = parts.reduce((sum, q) => sum + (q.legs || 1), 0);
   r.sections = parts.length;
   return r;
 }
 
+const BATCH_KM = 100;        // so viel Luftlinie passt zusammen in eine Anfrage
+const SHARED_MIN = 0.15;     // Rundtour: ab diesem Anteil auf benutzten Wegen einen anderen Weg suchen
+const airKm = (pts) => pts.slice(1).reduce((sum, q, i) => sum + distance(pts[i], q), 0) / 1000;
+
+/** Wege zwischen aufeinanderfolgenden Punkten: möglichst mit einer Anfrage, sonst jeden für sich. */
+async function fetchSections(pts, profile, onProgress, guide, alive) {
+  if (pts.length > 2 && airKm(pts) <= BATCH_KM) {
+    try {
+      const r = await fetchLeg(pts, profile, null, alive), at = passIndices(r.points, pts);
+      if (at) return at.slice(1).map((to, k) => ({ ...sliceRoute(r, at[k], to), id: r.id + (k + 1) / 1000 }));
+    } catch (e) {      // etwa ein Punkt ohne Weg: einzeln versuchen, dann ist klar, welcher Abschnitt klemmt
+      if (STOPS.test(e.message)) throw e;
+      console.warn("Abschnitte einzeln:", e.message);
+    }
+  }
+  const parts = [];
+  for (let k = 1; k < pts.length; k++) {
+    if (onProgress) onProgress(0, 0, k - 1);
+    parts.push(await fetchRoute(pts[k - 1], pts[k], profile, onProgress ? (i, c) => onProgress(i, c, k - 1) : null, guide, null, alive));
+  }
+  return parts;
+}
+
+/** An welchen Stellen eine Route ihre Punkte der Reihe nach erreicht (Indizes; erster und letzter Punkt sind die Enden). */
+function passIndices(points, pts) {
+  const n = points.length, m = pts.length, from = [];
+  if (n < m) return null;
+  // Kleinste Summe der Abstände bei aufsteigender Reihenfolge, denn Hin- und Rückweg können übereinanderliegen.
+  let sum = points.map((q, i) => (i ? Infinity : distance(q, pts[0])));
+  for (let k = 1; k < m; k++) {
+    const next = new Array(n).fill(Infinity), via = new Array(n).fill(-1);
+    let best = Infinity, bi = -1;
+    for (let i = k; i < n; i++) {
+      if (sum[i - 1] < best) { best = sum[i - 1]; bi = i - 1; }
+      if (k === m - 1 && i < n - 1) continue;
+      next[i] = best + distance(points[i], pts[k]); via[i] = bi;
+    }
+    from.push(via); sum = next;
+  }
+  const at = [n - 1];
+  for (let k = m - 2; k >= 0; k--) at.unshift(from[k][at[0]]);
+  return at;
+}
+
+/** Anteil einer Route (0 bis 1), der in den Kreisen `circles` liegt. */
+function sharedPart(r, circles) {
+  const L = r.points[r.points.length - 1].dist, step = Math.max(20, L / 400);
+  let inside = 0, all = 0, next = step / 2;
+  for (let i = 1; i < r.points.length; i++) {
+    const a = r.points[i - 1], b = r.points[i];
+    for (; next <= b.dist; next += step) {
+      const t = (next - a.dist) / (b.dist - a.dist), p = { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t };
+      all++;
+      if (circles.some((c) => distance(p, c) <= c.r)) inside++;
+    }
+  }
+  return all ? inside / all : 0;
+}
+
 /** Bereits berechnete Abschnitte (zwischen zwei Punkten, je Profil), zuletzt benutzte zuletzt. */
 const sectionCache = new Map(), SECTION_CACHE_MAX = 60;
+function remember(key, part) {
+  sectionCache.delete(key); sectionCache.set(key, part);
+  while (sectionCache.size > SECTION_CACHE_MAX) sectionCache.delete(sectionCache.keys().next().value);
+}
+function recall(key) {
+  const part = sectionCache.get(key);
+  if (part) remember(key, part);
+  return part;
+}
 const sectionKey = (a, b, profile) => `${profile}:${a.lat.toFixed(5)},${a.lon.toFixed(5)}>${b.lat.toFixed(5)},${b.lon.toFixed(5)}`;
 
 /** Nach neuem Start oder Ziel die Karte einpassen; bei Zwischenhalten oder Profilwechsel nicht. */
@@ -1878,10 +1972,10 @@ async function calculate() {
   if (mode === "plan" && fit) fitPoints(planPoints().map((q) => [q.lon, q.lat]), 15);
   try {
     const guide = Object.values(comparisons)[0];
-    const r = await fetchPlanRoute(from, profile, (i, n, k, m) => {
+    const r = await fetchPlanRoute(from, profile, (i, n, k, m, back) => {
       if (token !== calcToken) throw new Error("abgebrochen");   // keine weiteren Teilstücke anfragen
-      progress = { i, n, k, m }; renderPlan();
-    }, guide);
+      progress = { i, n, k, m, back }; renderPlan();
+    }, guide, () => token === calcToken);
     if (token !== calcToken) return;
     comparisons[profile] = r;
     plan.route = r;
@@ -1909,7 +2003,7 @@ async function compareAll() {
     if (token !== compToken) return;
     if (comparisons[p.id]) continue;
     try {
-      comparisons[p.id] = await fetchPlanRoute(from, p.id, null, plan.route || Object.values(comparisons)[0]);
+      comparisons[p.id] = await fetchPlanRoute(from, p.id, null, plan.route || Object.values(comparisons)[0], () => token === compToken);
       showAlternatives();
     }
     catch (e) { if (token !== compToken) return; compareErrors[p.id] = e.message; }
@@ -3115,9 +3209,12 @@ function setStage(n) {
 }
 
 function busyText() {
-  const p = progress, sec = p && p.m > 1 ? `Abschnitt ${p.k} von ${p.m}` : "";
+  const p = progress, sec = p && p.m > 1 && p.k ? `Abschnitt ${p.k} von ${p.m}` : "";
+  if (serverBusy) return "Der Routenserver ist ausgelastet, neuer Versuch gleich …";
   if (!p) return "Route wird berechnet …";
   if (p.patch) return "Nur der Teil am Zwischenhalt wird neu berechnet …";
+  if (p.back) return "Anderer Rückweg wird gesucht …";
+  if (p.m > 1 && !p.k) return "Route wird berechnet …";
   if (p.n) return `${sec || "Lange Strecke"}, Teilstück ${p.i} von ${p.n} …`;
   return sec ? `${sec} wird berechnet …` : "Lange Strecke: Weg über Land wird gesucht …";
 }
