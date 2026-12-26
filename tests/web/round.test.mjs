@@ -1,7 +1,7 @@
 // Rundtour (A-017): Name, Meiden des Hinwegs, Stelle auf der Route beim Fahren.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tourName, avoidCircles, locatePass, distance } from "../../build/web-logic.mjs";
+import { tourName, avoidCircles, locatePass, untangle, distance } from "../../build/web-logic.mjs";
 
 const at = (km) => ({ lat: 51 + km / 111.2, lon: 7 });
 /** Gerade nach Norden; `kms` sind die Stützpunkte. */
@@ -46,4 +46,35 @@ test("locatePass: am Start der Rundtour zählt der Anfang, nach der Runde das En
   assert.equal(locatePass(r, at(1), 2600).index, 6);           // zurück auf demselben Weg
   assert.equal(locatePass(r, at(2.1), 0).index, 4);
   assert.ok(Math.abs(locatePass(r, at(2.1), 0).off - 100) < 2);
+});
+
+// Lage wie in einer echten Runde in Hamburg: Der Weg 3 → 4 kreuzt den Weg 7 → 8.
+const START = { lat: 53.59, lon: 9.96 };
+const place = ([name, x, y]) => ({ name, lat: START.lat + (1790 - y) * 2.4e-5, lon: START.lon + (x - 840) * 4e-5 });
+const RUNDE = [["1", 915, 1760], ["2", 928, 1434], ["3", 820, 1042], ["4", 277, 1062], ["5", 80, 830], ["6", 128, 604],
+  ["7", 263, 440], ["8", 712, 1333], ["9", 728, 1714], ["10", 791, 1857]].map(place);
+const names = (list) => list.map((p) => p.name).join(" ");
+
+test("untangle: dreht nur das Stück zwischen den gekreuzten Wegen um (A-018)", () => {
+  const list = untangle(START, RUNDE);
+  assert.equal(names(list), "1 2 3 7 6 5 4 8 9 10");
+  assert.equal(untangle(START, list), null);                     // jetzt kreuzt sich nichts mehr
+});
+
+test("untangle: auch bei wild gesetzten Punkten bleibt keine Kreuzung und kein Punkt fehlt", () => {
+  let z = 7;
+  const random = () => (z = (z * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 200; i++) {
+    const pts = Array.from({ length: 3 + i % 12 }, (_, j) => place([String(j).padStart(2, "0"), random() * 1000, random() * 1800]));
+    const list = untangle(START, pts);
+    if (!list) continue;
+    assert.equal(untangle(START, list), null);
+    assert.deepEqual(list.map((p) => p.name).sort(), pts.map((p) => p.name));
+  }
+});
+
+test("untangle: ohne Kreuzung bleibt die Reihenfolge", () => {
+  assert.equal(untangle(START, []), null);
+  assert.equal(untangle(START, RUNDE.slice(0, 2)), null);
+  assert.equal(untangle(START, RUNDE.slice(0, 5)), null);
 });
