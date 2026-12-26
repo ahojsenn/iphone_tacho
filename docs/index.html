@@ -2376,7 +2376,7 @@ function tourMenu() {
     { title: "Geplante Tour" },
     { label: "📂 GPX laden …", sub: "Track → Route; nur Punkte → Grobplanung", action: () => $("gpxFile").click() },
     { label: plan.rough ? "💾 Punkte als GPX speichern" : "💾 Route als GPX speichern", disabled: !canSave,
-      action: () => saveGpx(fileSafe(pts.length ? `${pts[0].name}-${pts[pts.length - 1].name}` : "route") + ".gpx", planGpx()) },
+      action: () => saveGpx(fileSafe(pts.length ? tourName(plan, "-") : "route") + ".gpx", planGpx()) },
     { label: "🔗 Tour als Link teilen", disabled: pts.length < 2, action: shareLink },
     "-",
     { label: "🔑 Schlüssel für lange Strecken …", sub: orsKey ? "openrouteservice: hinterlegt" : "openrouteservice: kein Schlüssel",
@@ -2520,22 +2520,46 @@ function swapEnds() {
 const xmlEsc = (t) => String(t).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
 const fileSafe = (t) => String(t).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 60) || "route";
 
+/**
+ * Punkte der Tour für die GPX-Datei. Der Typ sagt beim Laden, wozu ein Punkt gehört; andere Programme zeigen einfach die Punkte.
+ * `loop`: bei einer Rundtour auch das Ende ausgeben, das auf dem Start liegt.
+ */
+function gpxMarks(p, pts, loop) {
+  const via = (v) => (p.round ? "Tacho Wendepunkt" : "Tacho Zwischenhalt") + (v.stop ? ", Etappenende" : "");
+  const list = pts.map((q, i) => ({ name: q.name, lat: q.lat, lon: q.lon,
+    type: i === 0 ? "Tacho Start" : i === pts.length - 1 ? "Tacho Ziel" : via(q) }));
+  return p.round && !loop ? list.slice(0, -1) : list;
+}
+
+/** Start, Ziel und Zwischenhalte aus Punkten einer selbst gesicherten Datei; null bei fremden Dateien. */
+function pointsFromMarks(marks) {
+  const is = (word) => (m) => String(m.type || "").startsWith("Tacho " + word);
+  const point = (m) => ({ name: m.name || "Punkt", lat: m.lat, lon: m.lon });
+  const start = marks.find(is("Start")), end = marks.find(is("Ziel")), round = marks.some(is("Wendepunkt"));
+  if (!start || !(end || round)) return null;
+  return { start: point(start), dest: point(round ? start : end), round,
+           vias: marks.filter((m) => is("Wendepunkt")(m) || is("Zwischenhalt")(m))
+             .map((m) => ({ ...point(m), ...(m.type.endsWith("Etappenende") ? { stop: true } : {}) })) };
+}
+
 /** GPX lesen: Trackpunkte (trkpt) und sonst Routen-/Wegpunkte (rtept, wpt). */
 function parseGpx(text) {
   const doc = new DOMParser().parseFromString(text, "application/xml");
   if (doc.querySelector("parsererror")) throw new Error("Die Datei ist kein gültiges GPX.");
   const num = (el, a) => parseFloat(el.getAttribute(a));
   const pt = (el) => {
-    const ele = el.getElementsByTagName("ele")[0], nm = el.getElementsByTagName("name")[0];
+    const ele = el.getElementsByTagName("ele")[0], nm = el.getElementsByTagName("name")[0],
+      ty = el.getElementsByTagName("type")[0];
     return { lat: num(el, "lat"), lon: num(el, "lon"), ele: ele ? parseFloat(ele.textContent) : null,
-             name: nm ? nm.textContent.trim() : null };
+             name: nm ? nm.textContent.trim() : null, type: ty ? ty.textContent.trim() : null };
   };
   const ok = (q) => isFinite(q.lat) && isFinite(q.lon);
   const track = [...doc.getElementsByTagName("trkpt")].map(pt).filter(ok);
   let marks = [...doc.getElementsByTagName("rtept")].map(pt).filter(ok);
   if (marks.length < 2) marks = [...doc.getElementsByTagName("wpt")].map(pt).filter(ok);
   const title = doc.querySelector("trk > name, rte > name, metadata > name");
-  return { name: title ? title.textContent.trim() : null, track, marks };
+  const kind = doc.querySelector("trk > type, rte > type");
+  return { name: title ? title.textContent.trim() : null, profile: kind ? kind.textContent.trim() : null, track, marks };
 }
 
 /** Aus einem GPX-Track eine Route machen (Belag und Verkehr sind darin nicht enthalten). */
@@ -2547,8 +2571,8 @@ function routeFromTrack(trk, name) {
     if (q.ele !== null && isFinite(q.ele)) climb(cl, q.ele, 3);
     points.push({ lat: q.lat, lon: q.lon, ele: isFinite(q.ele) ? q.ele : null, dist, ascent: cl.ascent });
   }
-  // Fahrzeit grob mit 18 km/h.
-  return { id: Date.now() + Math.random(), profile: plan.profile, points, segments: [], duration: dist / 5, imported: name };
+  // Zeit grob: 18 km/h mit dem Rad, 5 km/h zu Fuß.
+  return { id: Date.now() + Math.random(), profile: plan.profile, points, segments: [], duration: dist / (profileOf(plan.profile).foot ? 1.4 : 5), imported: name };
 }
 
 async function importGpx(file) {
@@ -2558,17 +2582,19 @@ async function importGpx(file) {
   const base = g.name || file.name.replace(/\.gpx$/i, "");
   if (g.track.length >= 2 || g.marks.length >= 2) rememberPlan();
   calcToken++; compToken++; calculating = false; comparing = false; planError = null; progress = null;
+  const own = pointsFromMarks(g.marks);      // selbst gesichert: mit Punkten und Profil
+  if (own && PROFILES.some((p) => p.id === g.profile)) plan.profile = g.profile;
   if (g.track.length >= 2) {
     // Track: direkt als Route, ohne Neuberechnung.
     const r = routeFromTrack(g.track, base), a = g.track[0], z = g.track[g.track.length - 1];
     Object.assign(plan, { start: { name: `Start (${base})`, lat: a.lat, lon: a.lon },
-                          dest: { name: `Ziel (${base})`, lat: z.lat, lon: z.lon }, vias: [], rough: false, round: false, route: r });
+                          dest: { name: `Ziel (${base})`, lat: z.lat, lon: z.lon }, vias: [], round: false, ...own, rough: false, route: r });
     compKey = null; prepareComparisons(plan.start, plan.dest);
     comparisons[plan.profile] = r;
   } else if (g.marks.length >= 2) {
     // Nur Punkte: als Grobplanung (Start, Zwischenhalte, Ziel).
     const m = g.marks.map((q, i) => ({ name: q.name || (i ? `Punkt ${i + 1}` : "Start"), lat: q.lat, lon: q.lon }));
-    Object.assign(plan, { start: m[0], dest: m[m.length - 1], vias: m.slice(1, -1), rough: true, round: false, route: null });
+    Object.assign(plan, { start: m[0], dest: m[m.length - 1], vias: m.slice(1, -1), round: false, ...own, rough: true, route: null });
     compKey = null; comparisons = {};
   } else {
     alert("In der Datei sind keine Track- oder Routenpunkte.");
@@ -2581,16 +2607,18 @@ async function importGpx(file) {
   if (plan.rough) { showRoute(); showRough(true); } else { showRough(); showRoute(true); }
 }
 
-/** Geplante Route als GPX-Track (mit Höhen); in der Grobplanung die Punkte als GPX-Route. */
+/** Geplante Route als GPX-Track (mit Höhen) und ihre Punkte als Wegpunkte; in der Grobplanung die Punkte als GPX-Route. */
 function planGpx() {
   const head = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Tacho" xmlns="http://www.topografix.com/GPX/1/1">\n';
   const pts = planPoints(), title = pts.length ? tourName(plan, "–") : "Route";
+  const name = `<name>${xmlEsc(title)}</name><type>${xmlEsc(plan.profile)}</type>`;
+  const marks = (tag, loop) => gpxMarks(plan, pts, loop).map((q) => `<${tag} lat="${q.lat.toFixed(6)}" lon="${q.lon.toFixed(6)}">`
+    + `<name>${xmlEsc(q.name)}</name><type>${q.type}</type></${tag}>\n`).join("");
   if (plan.rough || !plan.route) {
-    return head + `<rte><name>${xmlEsc(title)}</name>\n`
-      + pts.map((q) => `<rtept lat="${q.lat.toFixed(6)}" lon="${q.lon.toFixed(6)}"><name>${xmlEsc(q.name)}</name></rtept>\n`).join("")
+    return head + `<rte>${name}\n` + marks("rtept", true)
       + "</rte>\n</gpx>\n";
   }
-  return head + `<trk><name>${xmlEsc(title)}</name><trkseg>\n`
+  return head + marks("wpt") + `<trk>${name}<trkseg>\n`
     + plan.route.points.map((q) => `<trkpt lat="${q.lat.toFixed(6)}" lon="${q.lon.toFixed(6)}">`
       + (q.ele !== null ? `<ele>${q.ele.toFixed(1)}</ele>` : "") + "</trkpt>\n").join("")
     + "</trkseg></trk>\n</gpx>\n";
@@ -3126,7 +3154,7 @@ function headHTML(has, r) {
       + (has("trafficDot") ? `<div class="stat dot" role="img" aria-label="Verkehr: ${lvl.name}"><b><i style="background:${lvl.color}"></i></b><small>Verkehr</small></div>` : "")
       + (has("trafficWord") ? `<span class="lvl">${lvl.name}<i style="background:${lvl.color}"></i></span>` : "")
       + "</div>";
-    if (has("importNote")) html += `<div class="note">Aus GPX: ${esc(r.imported)} · Belag und Verkehr unbekannt, Fahrzeit grob (18 km/h)</div>`;
+    if (has("importNote")) html += `<div class="note">Aus GPX: ${esc(r.imported)} · Belag und Verkehr unbekannt, ${profileOf(r.profile).foot ? "Gehzeit grob (5 km/h)" : "Fahrzeit grob (18 km/h)"}</div>`;
   }
   return html;
 }

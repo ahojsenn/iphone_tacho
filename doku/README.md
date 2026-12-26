@@ -41,6 +41,7 @@ Die veröffentlichte Web-App liegt in [`docs/`](../docs/) und ist nicht Teil die
 | [A-016](anforderungen/A-016-ziel-auf-der-karte.md) | Ziel auf der Karte wählen (Web-App) | mittel | umgesetzt |
 | [A-017](anforderungen/A-017-rundtour.md) | Rundtour (Web-App) | mittel | umgesetzt |
 | [A-018](anforderungen/A-018-rundtour-ohne-kreuzung.md) | Rundtour ohne Kreuzung sortieren (Web-App) | niedrig | umgesetzt |
+| [A-019](anforderungen/A-019-gpx-wegpunkte.md) | Wegpunkte im GPX mitspeichern (Web-App) | mittel | umgesetzt |
 
 Neue Anforderungen entstehen aus der [Vorlage](anforderungen/_vorlage.md).
 
