@@ -61,7 +61,7 @@ Dieselben Funktionen gibt es als Web-App in `docs/index.html`. GitHub Pages ver�
 - Ohne GPS ausprobieren: https://ahojsenn.github.io/iphone_tacho/?demo
 - Fahren und Planen wie in der App. Punkte setzen: lange auf die Karte dr체cken (am Rechner: Rechtsklick).
 - Karte: [MapLibre GL](https://maplibre.org) 5 vom CDN jsDelivr, mit Pr체fsumme eingebunden.
-  Adresssuche: [Photon](https://photon.komoot.io) (OSM-Daten). Routen: brouter.de.
+  Adresssuche: [Photon](https://photon.komoot.io) (OSM-Daten). K체stenlinien: [Natural Earth](https://www.naturalearthdata.com) (gemeinfrei, 체ber world-atlas). Routen: brouter.de.
 - **Grenze:** Webseiten bekommen im Hintergrund keinen Standort. Aufgezeichnet wird nur, solange die
   Seite sichtbar ist; der Bildschirm bleibt daf체r 체ber die Screen Wake Lock API an.
 - Track, Route und Einstellungen liegen im `localStorage` des Browsers.
