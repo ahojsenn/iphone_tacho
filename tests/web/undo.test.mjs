@@ -6,7 +6,7 @@ import { copyPlan, resumeAction } from "../../build/web-logic.mjs";
 test("copyPlan: spätere Änderungen an der Tour lassen die Kopie unverändert", () => {
   const route = { id: 1 };
   const plan = { start: { name: "A", lat: 1, lon: 2 }, dest: { name: "B", lat: 3, lon: 4 }, vias: [{ name: "V", lat: 5, lon: 6, stop: true }],
-                 profile: "gravel", stageKm: 75, rough: false, route };
+                 profile: "gravel", stageKm: 75, rough: false, round: true, route };
   const copy = copyPlan(plan);
   assert.deepEqual(copy, plan);
   plan.vias[0].lat = 99;                 // Punkt gezogen
