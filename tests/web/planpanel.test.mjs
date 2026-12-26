@@ -14,6 +14,8 @@ test("planSituation: Lage der Planung", () => {
   // Nichts berechnet und nichts in Arbeit: kein endloses „wird berechnet“.
   assert.equal(planSituation(true, false, false, null, false), "open");
   assert.equal(planSituation(true, false, false, null, true), "done");
+  // Rundtour ohne Wendepunkt (A-017): geht allem anderen vor.
+  assert.equal(planSituation(true, true, false, "Fehler", false, true), "turn");
   // Ein alter Fehler zählt nicht mehr, wenn grob geplant wird oder das Ziel fehlt.
   assert.equal(planSituation(true, true, false, "Fehler", false), "rough");
   assert.equal(planSituation(false, false, false, "Fehler", false), "empty");
@@ -58,7 +60,7 @@ test("panelParts: Klein zeigt nur die Kopfwerte mit Farbpunkt", () => {
 
 test("panelParts: Mittel zeigt Punkte, Profil und das Wort zum Verkehr", () => {
   assert.deepEqual(panelParts(MEDIUM, q("done")), ["title", "stats", "trafficWord", "probe", "points", "swap", "addVia", "profile"]);
-  assert.deepEqual(panelParts(MEDIUM, q("empty")), ["question", "points", "profile"]);
+  assert.deepEqual(panelParts(MEDIUM, q("empty")), ["question", "points", "roundTour", "profile"]);
 });
 
 test("panelParts: Knopf passend zur Lage", () => {
@@ -99,4 +101,9 @@ test("freeAreas: über dem Bedienfeld, bei breitem Bildschirm auch daneben", () 
 test("panelParts: beim Wählen auf der Karte nur der Hinweis, in jeder Stufe (A-016)", () => {
   for (const stage of [SMALL, MEDIUM, LARGE])
     for (const situation of ["empty", "done", "rough"]) assert.deepEqual(panelParts(stage, q(situation, { picking: true })), ["pick"]);
+});
+
+test("panelParts: Rundtour ohne Wendepunkt erklärt den nächsten Schritt (A-017)", () => {
+  assert.deepEqual(panelParts(MEDIUM, q("turn")), ["title", "turnHint", "points", "addVia", "profile"]);
+  assert.equal(stageFor(SMALL, "turn"), MEDIUM);
 });

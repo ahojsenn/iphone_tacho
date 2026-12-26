@@ -469,7 +469,7 @@ map.on("load", () => {
   map.on("click", (e) => {
     if (picking && !afterPress()) { pickAt(e.lngLat); return; }
     if (justPicked()) return;
-    if (mode !== "plan" || !plan.rough || !plan.dest || !$("menu").hidden || afterPress()) return;
+    if (mode !== "plan" || !(plan.rough || needsTurn()) || !plan.dest || !$("menu").hidden || afterPress()) return;
     if (map.queryRenderedFeatures(e.point, { layers: ["alts-hit"] }).length) return;
     addVia({ lat: e.lngLat.lat, lon: e.lngLat.lng });
   });
@@ -675,7 +675,7 @@ function prefetchAhead() {
   if (z < 10) return;
   // Punkte voraus: auf der Route, wenn man auf ihr ist; sonst in Fahrtrichtung.
   const ahead = [], r = plan.route;
-  const pos = r && !plan.rough ? locate(r, lastFix) : null;
+  const pos = r && !plan.rough ? rideLocate(r, lastFix) : null;
   if (pos && pos.off < 100) {
     for (let d = 250; d <= 3000; d += 250) ahead.push(pointAtDist(r, pos.dist + d));
   } else if (heading !== null && lastSpeed > 1.5) {
@@ -757,6 +757,7 @@ function startLocation() {
 /** Erste Position: Karte beim Planen dorthin holen und eine Tour ab „Meine Position“ weiterrechnen. */
 function onFirstFix() {
   if (mode !== "plan") return;
+  if (roundPending) { startRound(); return; }
   if (!plan.dest) { if (!plan.start && !mapTouched) centerOnMe(false); return; }
   if (plan.start) return;
   planError = null;
@@ -1104,9 +1105,16 @@ async function orsGuide(from, to, profile) {
  * dann in Teilstücken von etwa LEG_KM Luftlinie, nacheinander, und zusammengesetzt.
  * Die Zwischenpunkte liegen auf einer schon bekannten Route (guide), sonst auf der Luftlinie.
  */
-async function fetchRoute(from, to, profile, onProgress, guide) {
+async function fetchRoute(from, to, profile, onProgress, guide, avoid) {
   const km = distance(from, to) / 1000;
   if (km <= DIRECT_MAX_KM) {
+    if (avoid && avoid.length) {
+      try { return await fetchLeg(from, to, profile, avoid); }
+      catch (e) {      // Mag der Server das Meiden nicht, dann ohne
+        if (/ausgelastet|Keine Verbindung/.test(e.message)) throw e;
+        console.warn("Rückweg ohne Meiden:", e.message);
+      }
+    }
     try { return await fetchLeg(from, to, profile); }
     catch (e) { if (!isTooLong(e)) throw e; }
   }
@@ -1239,22 +1247,24 @@ function findSpike(prev, next, back = 150000, fwd = 150000) {
 
 /** Wie fetchLegOnce; ist der Server ausgelastet, nach 4, 8, 16 s erneut versuchen. */
 let lastRequestAt = 0;
-async function fetchLeg(from, to, profile) {
+async function fetchLeg(from, to, profile, avoid) {
   for (let wait = 4000; ; wait *= 2) {
     // Mindestens 2 s zwischen zwei Anfragen, damit der öffentliche Server nicht bremst.
     const gap = lastRequestAt + 2000 - Date.now();
     if (gap > 0) await sleep(gap);
     lastRequestAt = Date.now();
-    try { return await fetchLegOnce(from, to, profile); }
+    try { return await fetchLegOnce(from, to, profile, avoid); }
     catch (e) { if (!/ausgelastet/.test(e.message) || wait > 16000) throw e; }
     await sleep(wait);
   }
 }
 
 /** Eine Anfrage an brouter.de, mit Höhen, Belag und Verkehr je Abschnitt. */
-async function fetchLegOnce(from, to, profile) {
+async function fetchLegOnce(from, to, profile, avoid) {
   const url = `https://brouter.de/brouter?lonlats=${from.lon},${from.lat}|${to.lon},${to.lat}`
-    + `&profile=${encodeURIComponent(profile)}&alternativeidx=0&format=geojson`;
+    + `&profile=${encodeURIComponent(profile)}&alternativeidx=0&format=geojson`
+    // Kreise mit Gewicht: Wege darin sind nicht verboten, zählen aber mehrfach.
+    + (avoid ? "&nogos=" + avoid.map((c) => `${c.lon.toFixed(5)},${c.lat.toFixed(5)},${c.r},${AVOID_WEIGHT}`).join("|") : "");
   let text;
   try { text = await (await fetch(url)).text(); }
   catch { throw new Error("Keine Verbindung zum Routenserver."); }
@@ -1303,6 +1313,26 @@ const routeAscent = (r) => r.points[r.points.length - 1].ascent;
 const routeCars = (r) => { const L = routeLength(r); return L ? r.segments.reduce((s, g) => s + (g.to - g.from) * g.traffic, 0) / L : 0; };
 const segmentAt = (r, d) => r.segments.find((s) => d >= s.from && d <= s.to);
 
+/** Wie locate(), aber wo die Route mehrmals vorbeiführt (Start und Ende der Rundtour), gilt die Stelle, die am besten
+ *  zum bisher Gefahrenen `last` (Meter) passt. */
+function locatePass(r, here, last) {
+  const offs = r.points.map((p) => distance(here, p)), limit = offs.reduce((a, b) => Math.min(a, b)) + 25;
+  let found = -1, run = -1;
+  const take = () => { if (run >= 0 && (found < 0 || Math.abs(r.points[run].dist - last) < Math.abs(r.points[found].dist - last))) found = run; run = -1; };
+  offs.forEach((d, i) => { if (d > limit) take(); else if (run < 0 || d < offs[run]) run = i; });
+  take();
+  return { index: found, dist: r.points[found].dist, off: offs[found] };
+}
+
+/** Eigene Stelle auf der Route beim Fahren; merkt sich, wie weit man schon ist. */
+const ridden = { id: null, dist: 0 };
+function rideLocate(r, here) {
+  if (ridden.id !== r.id) { ridden.id = r.id; ridden.dist = 0; }
+  const pos = locatePass(r, here, ridden.dist);
+  if (pos.off <= 60) ridden.dist = pos.dist;
+  return pos;
+}
+
 /** Nächster Punkt der Route zu einer Position. */
 function locate(r, here) {
   let best = Infinity, bi = 0;
@@ -1318,11 +1348,12 @@ function locate(r, here) {
 // Planer: Start, Ziel, Profil, Route, Profilvergleich
 // =====================================================================
 const PLAN_KEY = "tacho.plan.v1";
-const plan = Object.assign({ start: null, dest: null, profile: "trekking", route: null, stageKm: 0, vias: [], rough: false },
+const AVOID_WEIGHT = 2;      // Rundtour: Mehrkosten je Meter auf einem schon benutzten Weg
+const plan = Object.assign({ start: null, dest: null, profile: "trekking", route: null, stageKm: 0, vias: [], rough: false, round: false },
   store.get(PLAN_KEY, {}));
 if (!Array.isArray(plan.vias)) plan.vias = [];
 
-// --- Tour als Link: ?s=Start&z=Ziel&v=Zwischenhalt…&p=Profil[&g=1 grob][&e=Etappen-km] ---
+// --- Tour als Link: ?s=Start&z=Ziel&v=Zwischenhalt…&p=Profil[&g=1 grob][&r=1 Rundtour][&e=Etappen-km] ---
 // Punkte als „lat,lon,Name“ (Name optional).
 function pointParam(q) { return `${q.lat.toFixed(5)},${q.lon.toFixed(5)}` + (q.name ? "," + q.name : ""); }
 function parsePoint(v) {
@@ -1340,6 +1371,7 @@ function planLink() {
   u.set("z", pointParam(pts[pts.length - 1]));
   u.set("p", plan.profile);
   if (plan.rough) u.set("g", "1");
+  if (plan.round) u.set("r", "1");
   const stops = plan.vias.flatMap((v, i) => (v.stop ? [i] : []));
   if (stops.length) u.set("h", stops.join(","));     // Zwischenhalte, die Etappenenden sind
   if (plan.stageKm) u.set("e", String(plan.stageKm));
@@ -1353,7 +1385,7 @@ const linkPlan = (() => {
   const stops = (u.get("h") || "").split(",").filter(Boolean).map(Number);
   Object.assign(plan, {
     start, dest, vias: u.getAll("v").map(parsePoint).map((v, i) => (v && stops.includes(i) ? { ...v, stop: true } : v)).filter(Boolean),
-    profile: u.get("p") || "trekking", rough: u.get("g") === "1", stageKm: +u.get("e") || 0, route: null,
+    profile: u.get("p") || "trekking", rough: u.get("g") === "1", round: u.get("r") === "1", stageKm: +u.get("e") || 0, route: null,
   });
   store.set(PLAN_KEY, plan);
   store.set("tacho.mode", "plan");
@@ -1409,7 +1441,7 @@ let comparisons = {}, compareErrors = {}, compKey = null, calcToken = 0, compTok
 
 function savePlan() {
   store.set(PLAN_KEY, { start: plan.start, dest: plan.dest, profile: plan.profile, route: plan.route, stageKm: plan.stageKm,
-                       vias: plan.vias, rough: plan.rough });
+                       vias: plan.vias, rough: plan.rough, round: plan.round });
 }
 const myPosition = () => (lastFix ? { name: "Meine Position", lat: lastFix.lat, lon: lastFix.lon } : null);
 
@@ -1429,7 +1461,8 @@ function viaInsertIndex(p) {
   let best = 0, bestCost = Infinity;
   for (let i = 1; i < pts.length; i++) {
     const cost = distance(pts[i - 1], p) + distance(p, pts[i]) - distance(pts[i - 1], pts[i]);
-    if (cost < bestCost) { bestCost = cost; best = i - 1; }
+    // Rundtour: bei Gleichstand hinten anfügen, also in der Reihenfolge des Antippens.
+    if (cost < bestCost || (plan.round && cost < bestCost + 1)) { bestCost = cost; best = i - 1; }
   }
   return best;
 }
@@ -1442,7 +1475,7 @@ let planHistory = [];
 function copyPlan(p) {
   const point = (q) => (q ? { name: q.name, lat: q.lat, lon: q.lon, ...(q.stop ? { stop: true } : {}) } : null);
   return { start: point(p.start), dest: point(p.dest), vias: p.vias.map(point), profile: p.profile, stageKm: p.stageKm,
-           rough: p.rough, route: p.route };
+           rough: p.rough, round: !!p.round, route: p.route };
 }
 
 /** Vor jeder Änderung an der Tour aufrufen. */
@@ -1461,6 +1494,7 @@ function undoPlan() {
   calcToken++; compToken++;
   calculating = false; comparing = false; planError = null; progress = null;
   Object.assign(plan, last.plan);
+  roundPending = false;
   comparisons = last.comparisons; compareErrors = {}; compKey = last.compKey;
   savePlan(); showPending(null); renderUndo(); renderPlan(); renderRideInfo();
   autoFit = true;
@@ -1481,13 +1515,81 @@ function resumeAction(hasDest, rough, hasRoute, far) {
   return far ? "rough" : "calculate";
 }
 
+// --- Rundtour: Das Ziel ist der Start, dazwischen liegen Wendepunkte (plan.vias) ---
+let roundPending = false;      // Rundtour gewünscht, aber der Start ist noch unbekannt
+const viaWord = () => (plan.round ? "Wendepunkt" : "Zwischenhalt");
+const needsTurn = () => plan.round && !plan.vias.length;
+const tooFarRound = () => plan.round && plan.vias.some((v) => distance(plan.start, v) > ROUGH_KM * 1000);
+
+/** Name der Tour für Startseite, GPX und Teilen. */
+function tourName(p, sep) {
+  const from = p.start ? p.start.name : "Meine Position";
+  return p.round ? `Rundtour ab ${from}` : `${from} ${sep} ${p.dest.name}`;
+}
+
+/** Rundtour beginnen. Ein schon gewähltes Ziel wird zum letzten Wendepunkt. */
+function startRound() {
+  const me = myPosition(), from = plan.start || me;
+  if (!from) { roundPending = true; startLocation(); renderPlan(); return; }
+  rememberPlan();
+  roundPending = false;
+  if (plan.dest) plan.vias.push(plan.dest);
+  plan.round = true;
+  setRoundStart(from, !plan.start);
+}
+
+/** Start (und damit das Ende) der Rundtour setzen; die eigene Position wird festgehalten und bekommt einen Namen. */
+function setRoundStart(p, mine) {
+  plan.start = mine ? { name: p.name, lat: p.lat, lon: p.lon } : p;      // p selbst: sein Name kommt oft erst nach
+  plan.dest = { ...plan.start };
+  plan.route = null; planError = null;
+  if (mine) nameVia(plan.start, true);
+  if (needsTurn()) plan.rough = false;
+  else if (tooFarRound()) plan.rough = true;
+  autoFit = true;
+  savePlan(); showPending(null); showRoute(); showRough(); calculate();
+  if (needsTurn() && mode === "plan") fitPoints([[p.lon, p.lat]], 14);
+}
+
+/** Rundtour aufheben: Der letzte Wendepunkt wird wieder zum Ziel. */
+function endRound() {
+  rememberPlan();
+  plan.round = false;
+  plan.dest = plan.vias.pop() || null;
+  plan.route = null; autoFit = true;
+  if (!plan.dest) { calcToken++; calculating = false; planError = null; plan.rough = false; showPending(null); }
+  savePlan(); showRoute(); showRough(); calculate();
+}
+
+/**
+ * Kreise entlang der schon berechneten Abschnitte, die der Weg von `from` nach `to` meiden soll ({ lat, lon, r }).
+ * Rund um seine beiden Enden bleibt Platz, denn dort führt oft nur ein Weg hin.
+ */
+function avoidCircles(parts, from, to) {
+  const len = (q) => q.points[q.points.length - 1].dist, total = parts.reduce((s, q) => s + len(q), 0);
+  const step = Math.max(120, total / 80), r = Math.round(Math.max(45, Math.min(300, step * 0.38)));
+  const keep = Math.max(r + 10, Math.min(250, total / 10)), out = [];
+  for (const { points } of parts) {
+    let next = step / 2;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i];
+      for (; next <= b.dist; next += step) {
+        const t = (next - a.dist) / (b.dist - a.dist);
+        const c = { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t, r };
+        if (distance(c, from) > keep && distance(c, to) > keep) out.push(c);
+      }
+    }
+  }
+  return out;
+}
+
 /** Zwischenhalt einfügen; `at` = Position in plan.vias (sonst passend eingereiht). */
 function addVia(p, at) {
   rememberPlan();
-  const via = { name: p.name || "Zwischenhalt", lat: p.lat, lon: p.lon, ...(p.stop ? { stop: true } : {}) };
+  const via = { name: p.name || viaWord(), lat: p.lat, lon: p.lon, ...(p.stop ? { stop: true } : {}) };
   const index = at ?? viaInsertIndex(via);
   plan.vias.splice(index, 0, via);
-  if (!p.name) nameVia(via);
+  if (!p.name) nameVia(via, plan.round);
   viasChanged({ type: "add", index });
 }
 
@@ -1508,7 +1610,14 @@ function removeVia(i) {
 /** Zwischenhalt geändert (`change`: add/remove/move mit Index und ggf. alter Lage). */
 function viasChanged(change) {
   const old = plan.route;
-  if (plan.rough) { plan.route = null; savePlan(); renderPlan(); showRough(); showMarkers(); uncoverPoints(); return; }
+  if (plan.round) {
+    // Der Rückweg meidet den Hinweg: Jede Änderung wirkt auf alle folgenden Abschnitte, also ganz neu berechnen.
+    autoFit = plan.vias.length === 1 && !!change && change.type === "add";
+    if (tooFarRound()) plan.rough = true;
+    showMarkers();
+    if (needsTurn() || !plan.rough) { plan.route = null; savePlan(); showRough(); calculate(); return; }
+  }
+  if (plan.rough) { plan.route = null; savePlan(); renderPlan(); showRoute(); showRough(); showMarkers(); uncoverPoints(); return; }
   // Mit bestehender Route nur das Stück um den Zwischenhalt neu berechnen.
   if (change && old && old.profile === plan.profile && !calculating) { savePlan(); patchRoute(old, change); return; }
   plan.route = null;
@@ -1634,6 +1743,7 @@ async function nameVia(via, detail) {
   const name = await placeName(via.lat, via.lon, detail);
   if (!name) return;
   via.name = name;
+  if (plan.round && via === plan.start) plan.dest.name = name;
   savePlan(); renderPlan(); showMarkers();
 }
 
@@ -1674,26 +1784,28 @@ function leaveRough() {
 
 /** Vergleich gilt nur für dieselben Punkte (auf etwa 10 m genau). */
 function prepareComparisons(from, to) {
-  const key = [from, ...plan.vias, to].flatMap((q) => [q.lat, q.lon]).map((v) => v.toFixed(4)).join(",");
+  const key = [from, ...plan.vias, to].flatMap((q) => [q.lat, q.lon]).map((v) => v.toFixed(4)).join(",") + (plan.round ? ",rund" : "");
   if (key !== compKey) { compKey = key; comparisons = {}; compareErrors = {}; comparing = false; compToken++; }
 }
 
 /**
  * Route über alle Punkte: jeden Abschnitt einzeln (lange in Teilstücken), dann zusammengesetzt.
  * An selbst gesetzten Zwischenhalten wird nichts herausgeschnitten.
+ * Rundtour: Jeder Abschnitt meidet die vorherigen, damit es auf anderem Weg zurückgeht.
  */
 async function fetchPlanRoute(from, profile, onProgress, guide) {
   const pts = [from, ...plan.vias, plan.dest], parts = [], m = pts.length - 1;
   for (let k = 1; k <= m; k++) {
     // Abschnitte, die sich nicht geändert haben, kommen aus dem Speicher:
     // Neuer oder gelöschter Zwischenhalt → nur die Abschnitte daneben werden neu berechnet.
-    const key = sectionKey(pts[k - 1], pts[k], profile);
+    const avoid = plan.round && k > 1 ? avoidCircles(parts, pts[k - 1], pts[k]) : null;
+    const key = sectionKey(pts[k - 1], pts[k], profile) + (avoid ? "|" + parts.map((q) => q.id).join() : "");
     let part = sectionCache.get(key);
     if (part) { sectionCache.delete(key); }
     else {
       if (onProgress && m > 1) onProgress(0, 0, k, m);
       part = await fetchRoute(pts[k - 1], pts[k], profile,
-        onProgress ? (i, n) => onProgress(i, n, k, m) : null, m === 1 ? guide : undefined);
+        onProgress ? (i, n) => onProgress(i, n, k, m) : null, m === 1 ? guide : undefined, avoid);
     }
     sectionCache.set(key, part);
     while (sectionCache.size > SECTION_CACHE_MAX) sectionCache.delete(sectionCache.keys().next().value);
@@ -1717,6 +1829,11 @@ async function calculate() {
   const fit = autoFit;
   autoFit = false;
   if (!plan.dest) { renderPlan(); return; }
+  if (needsTurn()) {      // Rundtour ohne Wendepunkt: noch nichts zu berechnen
+    calcToken++; calculating = false; progress = null; planError = null;
+    showPending(null); renderPlan(); showRoute();
+    return;
+  }
   const from = plan.start || myPosition();
   if (!from) { planError = "Eigene Position noch unbekannt. Sobald sie da ist, geht es weiter, oder wähle den Start selbst."; renderPlan(); return; }
   if (plan.rough) { calculating = false; planError = null; renderPlan(); showRough(fit); return; }
@@ -1776,7 +1893,8 @@ async function compareAll() {
 function clearPlan() {
   rememberPlan();
   calcToken++; compToken++;
-  Object.assign(plan, { start: null, dest: null, route: null, vias: [], rough: false });
+  Object.assign(plan, { start: null, dest: null, route: null, vias: [], rough: false, round: false });
+  roundPending = false;
   comparisons = {}; compareErrors = {}; compKey = null; calculating = false; comparing = false; planError = null;
   showPending(null); showRough();
   savePlan(); showRoute(); renderPlan(); renderRideInfo();
@@ -1784,10 +1902,20 @@ function clearPlan() {
 
 function setWaypoint(role, wp) {
   rememberPlan();
+  if (role === "start" && plan.round) {
+    const from = wp || myPosition();
+    if (from) { setRoundStart(from, !wp); return; }
+    // Eigene Position noch unbekannt: Die Rundtour beginnt, sobald sie da ist.
+    Object.assign(plan, { start: null, dest: null, round: false, route: null });
+    roundPending = true; savePlan(); startLocation(); showRoute(); showRough(); calculate();
+    return;
+  }
+  if (role === "dest") { plan.round = false; roundPending = false; }
   if (role === "start") plan.start = wp; else plan.dest = wp;
   autoFit = true;
   savePlan();
   showMarkers();
+  if (roundPending && plan.start) { planHistory.pop(); startRound(); return; }
   // Nur ein Punkt bekannt: gleich dorthin, damit man sieht, wo gesucht wurde.
   const other = role === "start" ? plan.dest : plan.start || myPosition();
   if (wp && !other && mode === "plan") {
@@ -1853,7 +1981,7 @@ function dragMarker(m, el, label, on) {
 }
 function showMarkers() {
   if (plan.start) startMarker.setLngLat([plan.start.lon, plan.start.lat]).addTo(map); else startMarker.remove();
-  if (plan.dest) destMarker.setLngLat([plan.dest.lon, plan.dest.lat]).addTo(map); else destMarker.remove();
+  if (plan.dest && !plan.round) destMarker.setLngLat([plan.dest.lon, plan.dest.lat]).addTo(map); else destMarker.remove();
   // Zwischenhalte: nummeriert, verschiebbar, Tipp öffnet ein Menü zum Löschen.
   viaMarkers.forEach((m) => m.remove());
   // Beschriftung „Tag 2“ an Zwischenhalten, die ein Etappenende sind.
@@ -1869,15 +1997,15 @@ function showMarkers() {
     el.textContent = i + 1;
     if (v.stop && stopStage[i]) { const t = document.createElement("span"); t.className = "stopTag"; t.textContent = stopStage[i]; el.appendChild(t); }
     el.title = v.name;
-    el.setAttribute("aria-label", `Zwischenhalt ${i + 1}: ${v.name}`);
+    el.setAttribute("aria-label", `${viaWord()} ${i + 1}: ${v.name}`);
     const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([v.lon, v.lat]).addTo(map);
     let before = null;
     dragMarker(m, el, i + 1, {
       start: () => { rememberPlan(); before = { lat: v.lat, lon: v.lon }; },
       move: (p) => { v.lat = p.lat; v.lon = p.lon; showRough(); },
       end: (p, name) => {
-        v.name = name || "Zwischenhalt";
-        if (!name) nameVia(v);
+        v.name = name || viaWord();
+        if (!name) nameVia(v, plan.round);
         viasChanged(before ? { type: "move", index: i, old: before } : null);
       },
     });
@@ -1885,8 +2013,8 @@ function showMarkers() {
       e.stopPropagation();
       if (viaDragged || afterPress()) return;     // auch das Loslassen nach langem Drücken trifft den neuen Punkt
       openMenu({ x: e.clientX, y: e.clientY }, [
-        { title: `Zwischenhalt ${i + 1}: ${v.name}` },
-        { label: "🗑 Zwischenhalt löschen", action: () => removeVia(i) },
+        { title: `${viaWord()} ${i + 1}: ${v.name}` },
+        { label: `🗑 ${viaWord()} löschen`, action: () => removeVia(i) },
       ]);
     });
     return m;
@@ -2263,7 +2391,7 @@ function openSearch(role, viaAt) {
   $("search").hidden = false;
   const input = $("searchInput");
   input.value = "";
-  input.placeholder = role === "start" ? "Start suchen" : role === "via" || role === "edit" ? "Zwischenhalt suchen" : "Ziel suchen";
+  input.placeholder = role === "start" ? "Start suchen" : role === "via" || role === "edit" ? `${viaWord()} suchen` : "Ziel suchen";
   renderResults([]);
   setTimeout(() => input.focus(), 50);
 }
@@ -2302,7 +2430,7 @@ async function search(q) {
 
 // --- Punkt auf der Karte wählen, statt ihn zu suchen ---
 let picking = null, pickedAt = 0;      // { role, at } solange auf einen Tipp gewartet wird
-const PICK_NAMES = { start: "Start", dest: "Ziel", via: "Zwischenhalt", edit: "Zwischenhalt" };
+const PICK_NAMES = { start: "Start", dest: "Ziel", get via() { return viaWord(); }, get edit() { return viaWord(); } };
 const justPicked = () => !!picking || Date.now() - pickedAt < 400;
 
 function startPick(role, at = null) {
@@ -2349,6 +2477,7 @@ function renderResults(results, message) {
 }
 
 function swapEnds() {
+  if (plan.round) { rememberPlan(); plan.vias.reverse(); viasChanged(null); return; }      // andersherum
   rememberPlan();
   const s = plan.dest, d = plan.start || myPosition();
   plan.start = s; plan.dest = d; plan.vias.reverse(); plan.route = null;
@@ -2403,13 +2532,13 @@ async function importGpx(file) {
     // Track: direkt als Route, ohne Neuberechnung.
     const r = routeFromTrack(g.track, base), a = g.track[0], z = g.track[g.track.length - 1];
     Object.assign(plan, { start: { name: `Start (${base})`, lat: a.lat, lon: a.lon },
-                          dest: { name: `Ziel (${base})`, lat: z.lat, lon: z.lon }, vias: [], rough: false, route: r });
+                          dest: { name: `Ziel (${base})`, lat: z.lat, lon: z.lon }, vias: [], rough: false, round: false, route: r });
     compKey = null; prepareComparisons(plan.start, plan.dest);
     comparisons[plan.profile] = r;
   } else if (g.marks.length >= 2) {
     // Nur Punkte: als Grobplanung (Start, Zwischenhalte, Ziel).
     const m = g.marks.map((q, i) => ({ name: q.name || (i ? `Punkt ${i + 1}` : "Start"), lat: q.lat, lon: q.lon }));
-    Object.assign(plan, { start: m[0], dest: m[m.length - 1], vias: m.slice(1, -1), rough: true, route: null });
+    Object.assign(plan, { start: m[0], dest: m[m.length - 1], vias: m.slice(1, -1), rough: true, round: false, route: null });
     compKey = null; comparisons = {};
   } else {
     alert("In der Datei sind keine Track- oder Routenpunkte.");
@@ -2425,7 +2554,7 @@ async function importGpx(file) {
 /** Geplante Route als GPX-Track (mit Höhen); in der Grobplanung die Punkte als GPX-Route. */
 function planGpx() {
   const head = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Tacho" xmlns="http://www.topografix.com/GPX/1/1">\n';
-  const pts = planPoints(), title = pts.length ? `${pts[0].name} – ${pts[pts.length - 1].name}` : "Route";
+  const pts = planPoints(), title = pts.length ? tourName(plan, "–") : "Route";
   if (plan.rough || !plan.route) {
     return head + `<rte><name>${xmlEsc(title)}</name>\n`
       + pts.map((q) => `<rtept lat="${q.lat.toFixed(6)}" lon="${q.lon.toFixed(6)}"><name>${xmlEsc(q.name)}</name></rtept>\n`).join("")
@@ -2439,10 +2568,10 @@ function planGpx() {
 
 /** Link teilen (Teilen-Menü), sonst in die Zwischenablage. */
 async function shareLink() {
-  const url = planLink(), pts = planPoints();
+  const url = planLink();
   if (!url) return;
   if (navigator.share) {
-    try { await navigator.share({ title: `Tour ${pts[0].name} – ${pts[pts.length - 1].name}`, url }); return; }
+    try { await navigator.share({ title: plan.round ? tourName(plan) : `Tour ${tourName(plan, "–")}`, url }); return; }
     catch (e) { if (e.name === "AbortError") return; }
   }
   try { await navigator.clipboard.writeText(url); alert("Link kopiert:\n" + url); }
@@ -2792,10 +2921,11 @@ const trafficColor = (s) => TRAFFIC[trafficLevel(s.traffic)].color;
 // --- Das Bedienfeld beim Planen: drei Stufen ---
 // Die Regeln stehen in reinen Funktionen (ohne DOM) und werden in tests/web/ geprüft.
 
-/** Lage der Planung: "empty" (kein Ziel), "rough" (Grobplanung), "busy", "error", "done" (Route da)
+/** Lage der Planung: "empty" (kein Ziel), "turn" (Rundtour ohne Wendepunkt), "rough" (Grobplanung), "busy", "error", "done" (Route da)
  *  oder "open" (noch nichts berechnet). */
-function planSituation(hasDest, rough, busy, error, hasRoute) {
+function planSituation(hasDest, rough, busy, error, hasRoute, needsTurn) {
   if (!hasDest) return "empty";
+  if (needsTurn) return "turn";
   if (rough) return "rough";
   if (error) return "error";
   if (busy) return "busy";
@@ -2852,6 +2982,7 @@ function panelParts(stage, q) {
   const done = q.situation === "done", parts = [q.hasDest ? "title" : "question"];
   if (q.situation === "rough") parts.push("roughTag");
   else if (stage === 0 && q.hasDest) parts.push("profileTag");      // größere Stufen haben einen Knopf fürs Profil
+  if (q.situation === "turn") parts.push("turnHint");
   if (q.situation === "error") parts.push("error");
   if (q.situation === "busy") parts.push("busy");
   if (q.situation === "rough") parts.push("estimate");
@@ -2859,7 +2990,9 @@ function panelParts(stage, q) {
   if (done) parts.push("probe");
   if (stage >= 1) {
     parts.push("points");
-    if (q.hasDest) parts.push("swap", "addVia");
+    if (q.situation === "empty") parts.push("roundTour");
+    else if (q.situation === "turn") parts.push("addVia");
+    else parts.push("swap", "addVia");
     parts.push("profile");
     if (q.situation === "rough" || q.situation === "open") parts.push("calculate");
     if (q.situation === "error") parts.push("retry");
@@ -2876,6 +3009,7 @@ function panelParts(stage, q) {
 
 const ICONS = {
   arrow: "M3 11h15M12 5l6 6-6 6", swap: "M7 18V4M3 8l4-4 4 4M15 4v14M11 14l4 4 4-4", x: "M5 5l12 12M17 5L5 17", plus: "M11 4v14M4 11h14",
+  round: "M16.300 12.500a6.700 6.700 0 1 1-.300-5.500M16.500 2.800v4.500h-4.500",
   map: "M2 5l6-2.500l6 2.500l6-2.500v14.500l-6 2.500l-6-2.500l-6 2.500zM8 2.500v14.500M14 5v14.500",
   walk: "M12 5a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 1 0 0 3.4M11.500 8L9.500 13.500L13 16L13.500 20.500M9.500 13.500L8.500 17L5.500 20.500M7 12.500L8 9.500L11.500 8L13.500 11L16.500 12",
   pen: "M4 18l1-4L15 4l3 3L8 17z", bike: "M9 15a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M20 15a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M5.5 15l4-8h5l2 8M9.5 7l3 8h-7",
@@ -2934,10 +3068,12 @@ function headHTML(has, r) {
     <div class="busy"><span>Verschieben und Zoomen geht wie gewohnt.</span><button id="pickCancel">Abbrechen</button></div>`;
   if (!has("title") && !has("question")) return "";
   const from = plan.start ? plan.start.name : "Meine Position";
-  let html = has("title") ? `<div class="title"><span>${esc(from)}</span>${icon("arrow")}<span>${esc(plan.dest.name)}</span>`
+  let html = has("title") ? '<div class="title">' + (plan.round ? `${icon("round")}<span>Rundtour ab ${esc(from)}</span>`
+      : `<span>${esc(from)}</span>${icon("arrow")}<span>${esc(plan.dest.name)}</span>`)
       + (has("roughTag") ? '<b class="tag">Grobplanung</b>' : "")
       + (has("profileTag") ? `<b class="tag">${icon(profileIcon())}${esc(profileOf(plan.profile).short || profileName(plan.profile))}</b>` : "") + "</div>"
-    : '<div class="title"><b>Wohin soll es gehen?</b></div>';
+    : '<div class="title"><b>' + (roundPending ? "Wo beginnt die Rundtour?" : "Wohin soll es gehen?") + "</b></div>";
+  if (has("turnHint")) html += '<div class="note">Tippe auf die Karte, wo du umkehren willst. Zurück geht es möglichst auf einem anderen Weg.</div>';
   if (has("busy")) html += `<div class="busy"><i class="spin"></i><span>${esc(busyText())}</span><button id="cancelCalc">Abbrechen</button></div>`;
   if (has("error")) html += `<div class="warn">⚠︎ ${esc(planError)}</div>`;
   if (has("estimate")) {
@@ -2976,16 +3112,18 @@ function pointsHTML(has) {
   };
   const start = plan.start ? plan.start.name : "Meine Position";
   let html = row("start", "S", start, "start", `Start: ${start}, ändern`,
-    has("swap") ? `<button data-a="swap" aria-label="Start und Ziel tauschen">${icon("swap")}</button>` : "");
+    has("swap") && (!plan.round || last > 1) ? `<button data-a="swap" aria-label="${plan.round ? "Runde andersherum" : "Start und Ziel tauschen"}">${icon("swap")}</button>` : "");
   const hint = !plan.start && started && !DEMO && locationHint(geoState);
   if (hint) html += `<div class="geoHint"><span>${esc(hint.text)}</span>${hint.button ? `<button data-a="locate">${esc(hint.button)}</button>` : ""}</div>`;
   plan.vias.forEach((v, i) => {
-    html += leg(i) + row("", i + 1, v.name, "edit", `Zwischenhalt ${i + 1}: ${v.name}, ändern`,
-      `<button data-a="del" data-i="${i}" aria-label="Zwischenhalt ${esc(v.name)} löschen">${icon("x")}</button>`).replace('data-a="edit"', `data-a="edit" data-i="${i}"`);
+    html += leg(i) + row("", i + 1, v.name, "edit", `${viaWord()} ${i + 1}: ${v.name}, ändern`,
+      `<button data-a="del" data-i="${i}" aria-label="${viaWord()} ${esc(v.name)} löschen">${icon("x")}</button>`).replace('data-a="edit"', `data-a="edit" data-i="${i}"`);
   });
-  if (plan.dest) html += leg(last);
+  if (plan.dest && !needsTurn()) html += leg(last);
+  if (plan.round) return html + row("start", "S", "Zurück zum Start", "dest", "Zurück zum Start, anderes Ziel wählen",
+    `<button data-a="unround" aria-label="Rundtour aufheben">${icon("x")}</button>`);
   return html + row("dest", "Z", plan.dest ? plan.dest.name : "", "dest", plan.dest ? `Ziel: ${plan.dest.name}, ändern` : "Ziel suchen",
-    plan.dest ? "" : `<button class="onMap" data-a="pick">${icon("map")}<span>Karte</span></button>`);
+    plan.dest ? `<button data-a="round" aria-label="Rundtour daraus machen">${icon("round")}</button>` : `<button class="onMap" data-a="pick">${icon("map")}<span>Karte</span></button>`);
 }
 
 /** Alle Profile mit ihren Werten; Antippen wählt das Profil (und berechnet es, falls nötig). */
@@ -3015,7 +3153,8 @@ function bodyHTML(has, r) {
   let html = "";
   if (has("points")) html += pointsHTML(has);
   if (has("profile")) {
-    html += '<div class="planRow">' + (has("addVia") ? `<button data-a="via">${icon("plus")}<span>Zwischenhalt</span></button>` : "")
+    html += '<div class="planRow">' + (has("addVia") ? `<button data-a="via">${icon("plus")}<span>${viaWord()}</span></button>` : "")
+      + (has("roundTour") ? `<button data-a="round">${icon("round")}<span>Rundtour</span></button>` : "")
       + `<button data-a="profile" aria-label="Profil: ${esc(profileName(plan.profile))}, ändern">${icon(profileIcon())}<span>${esc(profileName(plan.profile))}</span></button></div>`;
   }
   if (has("calculate")) html += (plan.rough ? '<div class="small2">Setz zuerst Zwischenhalte: auf die Karte tippen oder den Ort suchen.</div>' : "") + '<button class="go" data-a="calculate">Route berechnen</button>';
@@ -3041,7 +3180,7 @@ function bodyHTML(has, r) {
 
 function renderPlan() {
   const r = plan.route, pts = planPoints();
-  const situation = planSituation(!!plan.dest, plan.rough, calculating, planError, !!r);
+  const situation = planSituation(!!plan.dest, plan.rough, calculating, planError, !!r, needsTurn());
   // Neue Lage (auch: eine andere Route): passende Stufe öffnen.
   const key = situation === "done" ? "done" + r.id : situation;
   if (key !== lastSituation) { stage = stageFor(stage, situation); lastSituation = key; split = false; profileWin = null; }
@@ -3073,6 +3212,8 @@ $("summary").addEventListener("click", (e) => {
     case "edit": openSearch("edit", i); break;
     case "del": removeVia(i); break;
     case "pick": startPick("dest"); break;
+    case "round": startRound(); break;
+    case "unround": endRound(); break;
     case "swap": swapEnds(); break;
     case "locate": startLocation(); break;
     case "profile": openProfileMenu(b); break;
@@ -3137,7 +3278,7 @@ function renderRideInfo() {
     + `<span>↗ ${Math.round(trackClimb.ascent)} m</span></div>`;
   const r = plan.route;
   if (r && lastFix) {
-    const pos = locate(r, lastFix);
+    const pos = rideLocate(r, lastFix);
     if (pos.off > 60) {
       html += `<div class="line warn">↪ Abseits der Route (${pos.off < 1000 ? Math.round(pos.off) + " m" : fmtKm(pos.off)})</div>`;
     } else {
@@ -3249,7 +3390,7 @@ function startInfo(tour, name, fromLink) {
 
 function renderStart() {
   const tour = !plan.dest ? "" : plan.rough ? "rough" : plan.route ? "done" : "open";
-  const name = plan.dest ? `${plan.start ? plan.start.name : "Meine Position"} → ${plan.dest.name}` : "";
+  const name = plan.dest ? tourName(plan, "→") : "";
   const info = startInfo(tour, name, !!linkPlan);
   $("goRide").children[1].textContent = info.ride;
   $("goPlan").children[1].textContent = info.plan;
@@ -3279,7 +3420,7 @@ $("goPlan").addEventListener("click", () => start("plan"));
 /** Seite während einer Berechnung neu geladen: kurze Tour neu berechnen, lange erst grob zeigen. */
 function resumePlan() {
   if (calculating) return;
-  const pts = planPoints(), far = plan.vias.length > 0 || (pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000);
+  const pts = planPoints(), far = !plan.round && plan.vias.length > 0 || (pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000);
   const action = resumeAction(!!plan.dest, plan.rough, !!plan.route, far);
   if (action === "rough") enterRough();
   if (action === "calculate") calculate();
