@@ -249,6 +249,11 @@
   #start p { margin:0; max-width:34em; color:#b8c4d0; font-size:15px; line-height:1.45; }
   #start button { font-size:22px; font-weight:700; color:#0b1522; background:var(--orange);
     border:0; border-radius:16px; padding:14px 40px; }
+  #start button { width:min(340px, 100%); padding:16px 20px; border-radius:20px; display:flex; flex-direction:column; align-items:center; gap:3px; }
+  #start button b { font-size:26px; line-height:1.2; } #start button span { font-size:15px; font-weight:500; line-height:1.35; max-width:100%;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #start button span:empty { display:none; }
+  #start:not(.planFirst) #goPlan, #start.planFirst #goRide { background:#33414f; color:#fff; }
+  #start.planFirst #goPlan { order:1; } #start.planFirst #goRide { order:2; } #start.planFirst .small { order:3; }
   #start .small { font-size:12px; color:#7d8a97; }
   #start a { color:inherit; }
 </style>
@@ -312,11 +317,10 @@
 
   <div id="start">
     <h1>Tacho</h1>
-    <p>Geschwindigkeit per GPS mit Karte, Track-Aufzeichnung als GPX und Routenplanung.
-       Der Bildschirm bleibt an, solange die Seite offen ist.</p>
-    <button id="go">Start</button>
+    <button id="goRide"><b>Fahren</b><span></span><span>Aufzeichnen mit dem roten Knopf</span></button>
+    <button id="goPlan"><b>Planen</b><span></span></button>
     <p class="small">Tipp: In Safari über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine Vollbild-App.
-       Fahrten zeichnet der rote Knopf auf, solange die Seite sichtbar ist.<br>
+       Aufgezeichnet wird nur, solange die Seite sichtbar ist.<br>
        Ohne GPS ausprobieren: <a href="?demo">Demo-Fahrt</a></p>
   </div>
 
@@ -2036,7 +2040,7 @@ const subMenu = (items) => () => setTimeout(() => openMenu($("burger"), items), 
 function mainMenu() {
   const canTour = plan.route || planPoints().length > 1;
   return [
-    { label: "🚲 Fahren", checked: mode === "ride", action: () => setMode("ride") },
+    { label: "🚲 Fahren", checked: mode === "ride", action: () => openMode("ride") },
     { label: "🗺 Planen", checked: mode === "plan", action: () => setMode("plan") },
     "-",
     { label: `🗾 Karte: ${STYLES[styleId].short} …`, action: () => setTimeout(() => openStyleMenu($("burger")), 0) },
@@ -3053,18 +3057,54 @@ function startDemo() {
 // =====================================================================
 // Start
 // =====================================================================
-$("go").addEventListener("click", () => {
+/**
+ * Texte und Hervorhebung auf dem Startbildschirm. `tour`: "" (keine), "rough"/"open" (noch nicht berechnet) oder "done";
+ * `name`: „Start → Ziel“; `fromLink`: Tour aus einem geteilten Link.
+ */
+function startInfo(tour, name, fromLink) {
+  return { ride: tour === "done" ? "mit Tour " + name : "", plan: tour ? "Tour weiterplanen: " + name : "Neue Tour",
+           first: fromLink ? "plan" : "ride" };
+}
+
+function renderStart() {
+  const tour = !plan.dest ? "" : plan.rough ? "rough" : plan.route ? "done" : "open";
+  const name = plan.dest ? `${plan.start ? plan.start.name : "Meine Position"} → ${plan.dest.name}` : "";
+  const info = startInfo(tour, name, !!linkPlan);
+  $("goRide").children[1].textContent = info.ride;
+  $("goPlan").children[1].textContent = info.plan;
+  $("start").classList.toggle("planFirst", info.first === "plan");
+}
+
+/** Ansicht öffnen. Der Kompass (iOS fragt nach Erlaubnis) wird nur beim Fahren gebraucht. */
+function openMode(m) {
+  if (m === "ride" && headsUp) startCompass();      // muss direkt aus dem Tippen heraus passieren
+  setMode(m);
+  if (m === "ride") checkPause();
+}
+
+function start(m) {
   started = true;
   $("start").hidden = true;
   keepAwake();
-  checkPause();
-  if (headsUp) startCompass();
+  const changed = mode !== m;
+  openMode(m);
+  if (changed && m === "plan") resumePlan();
   if (DEMO) { startDemo(); return; }
   if (!window.isSecureContext || !("geolocation" in navigator)) { statusEl.textContent = "Standort nur über HTTPS verfügbar."; return; }
   statusEl.textContent = "Warte auf GPS …";
   navigator.geolocation.watchPosition(onPosition, onPositionError, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
-});
-if (DEMO) $("go").textContent = "Demo starten";
+}
+$("goRide").addEventListener("click", () => start("ride"));
+$("goPlan").addEventListener("click", () => start("plan"));
+
+/** Seite während einer Berechnung neu geladen: kurze Tour neu berechnen, lange erst grob zeigen. */
+function resumePlan() {
+  if (calculating) return;
+  const pts = planPoints(), far = plan.vias.length > 0 || (pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000);
+  const action = resumeAction(!!plan.dest, plan.rough, !!plan.route, far);
+  if (action === "rough") enterRough();
+  if (action === "calculate") calculate();
+}
 
 // Kacheln und Seite im Gerät speichern (schneller, weniger Daten, Karte auch ohne Netz).
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
@@ -3081,13 +3121,10 @@ if (linkPlan) {
   showMarkers();
   if (plan.rough) { renderPlan(); showRough(true); } else calculate();
 } else if (mode === "plan") {
-  // Seite während einer Berechnung neu geladen: kurze Tour neu berechnen, lange erst grob zeigen.
-  const pts = planPoints(), far = plan.vias.length > 0 || (pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000);
-  const action = resumeAction(!!plan.dest, plan.rough, !!plan.route, far);
-  if (action === "rough") enterRough();
-  if (action === "calculate") calculate();
+  resumePlan();
   if (plan.rough) map.once("load", showTour);
 }
+renderStart();
 </script>
 </body>
 </html>
