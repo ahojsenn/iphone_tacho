@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-26
 
+- Web-App: Sehenswürdigkeiten aus Wikipedia auf der Karte
+  ([A-023](anforderungen/A-023-highlights.md)).
 - Web-App: Tour ab dem Ziel verlängern
   ([A-022](anforderungen/A-022-weiter-ab-ziel.md)).
 - Web-App: Fähren erkennen und Abschnitte als Fähre festlegen
