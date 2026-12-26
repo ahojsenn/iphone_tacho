@@ -44,6 +44,7 @@ Die veröffentlichte Web-App liegt in [`docs/`](../docs/) und ist nicht Teil die
 | [A-019](anforderungen/A-019-gpx-wegpunkte.md) | Wegpunkte im GPX mitspeichern (Web-App) | mittel | umgesetzt |
 | [A-020](anforderungen/A-020-schneller-berechnen.md) | Schneller berechnen (Web-App) | hoch | umgesetzt |
 | [A-021](anforderungen/A-021-faehren.md) | Fähren (Web-App) | mittel | umgesetzt |
+| [A-022](anforderungen/A-022-weiter-ab-ziel.md) | Tour ab dem Ziel weiterplanen (Web-App) | mittel | umgesetzt |
 
 Neue Anforderungen entstehen aus der [Vorlage](anforderungen/_vorlage.md).
 

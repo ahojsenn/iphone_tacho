@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-26
 
+- Web-App: Tour ab dem Ziel verlängern
+  ([A-022](anforderungen/A-022-weiter-ab-ziel.md)).
 - Web-App: Fähren erkennen und Abschnitte als Fähre festlegen
   ([A-021](anforderungen/A-021-faehren.md)).
 - Web-App: Touren mit mehreren Punkten mit einer Anfrage statt vieler berechnen

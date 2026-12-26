@@ -1586,6 +1586,42 @@ const viaWord = () => (plan.round ? "Wendepunkt" : "Zwischenhalt");
 const needsTurn = () => plan.round && !plan.vias.length;
 const tooFarRound = () => plan.round && plan.vias.some((v) => distance(plan.start, v) > ROUGH_KM * 1000);
 
+/** Tour verlängern: Das bisherige Ziel wird zum letzten Zwischenhalt. Berechnete Abschnitte bleiben, nur der neue kommt dazu. */
+async function extendTour(wp) {
+  rememberPlan();
+  const last = plan.dest, pts = planPoints(), flags = ferryFlags();
+  if (plan.route && !plan.rough) keepSections(plan.route, pts, flags);
+  plan.vias.push(last);
+  plan.dest = wp; plan.route = null; planError = null; progress = null;
+  const token = ++calcToken, far = distance(last, wp);
+  calculating = !plan.rough;
+  savePlan(); showMarkers(); renderPlan();
+  // Über Meer? Kurz auf die Landkarte warten, dann gleich eine Fähre anbieten.
+  if (!plan.rough && far >= SEA_LEG && !land) {
+    await Promise.race([loadLand(), sleep(3000)]);
+    if (token !== calcToken) return;
+  }
+  calculating = false;
+  if (!plan.rough && seaLeg(last, wp) && confirm(seaQuestion(last, wp))) wp.ferry = true;
+  if (!wp.ferry && far > ROUGH_KM * 1000) plan.rough = true;
+  autoFit = true;
+  savePlan();
+  if (plan.rough) { showRoute(); renderPlan(); showRough(true); } else calculate();
+}
+
+/** Abschnitte einer fertigen Route in den Speicher legen, damit die nächste Berechnung sie unverändert übernimmt. */
+function keepSections(r, pts, flags) {
+  const at = passIndices(r.points, pts);
+  if (!at) return;
+  for (let k = 1; k < pts.length; k++) {
+    if (flags[k - 1] || at[k] <= at[k - 1]) continue;
+    const part = { ...sliceRoute(r, at[k - 1], at[k]), id: r.id + k / 1000, ...(r.imported ? { imported: r.imported } : {}) };
+    remember(sectionKey(pts[k - 1], pts[k], plan.profile), part);
+  }
+}
+
+const seaQuestion = (a, b) => `Zwischen ${a.name} und ${b.name} liegt Meer.\n\nAls Fähre planen? Mit „Abbrechen“ wird ein Weg gesucht.`;
+
 /** Name der Tour für Startseite, GPX und Teilen. */
 function tourName(p, sep) {
   const from = p.start ? p.start.name : "Meine Position";
@@ -1710,7 +1746,7 @@ function openLegMenu(anchor, i) {
 // --- Liegt Meer zwischen zwei Punkten? Grobe Landkarte (Natural Earth, gemeinfrei), erst bei Bedarf geladen ---
 const LAND_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/land-50m.json";
 const SEA_LEG = 15000;      // kürzere Abschnitte nicht prüfen, dafür ist die Karte zu grob
-let land = null, landTried = 0;
+let land = null, landTried = 0, landLoading = null;
 const seaLegs = new Map();
 
 /** Landkarte (TopoJSON) in Ringe mit Grenzen auflösen: { box: [w, s, o, n], pts: [[lon, lat], …] }. */
@@ -1753,9 +1789,11 @@ function overSea(rings, a, b) {
   return longest * L / n >= 10000 && sea / (n + 1) >= 0.4;
 }
 
-async function loadLand() {
-  if (Date.now() - landTried < 60000) return;
-  landTried = Date.now();
+function loadLand() {
+  if (Date.now() - landTried > 60000) { landTried = Date.now(); landLoading = fetchLand(); }
+  return landLoading;
+}
+async function fetchLand() {
   try { land = decodeLand(await (await fetch(LAND_URL)).json()); if (mode === "plan" && !drag) renderPlan(); }
   catch (e) { console.warn("Landkarte nicht geladen:", e.message); }
 }
@@ -1957,8 +1995,7 @@ const ASK_KM = 200;     // längere Abschnitte ohne Zwischenhalt: vor dem Berech
 function confirmCalculate() {
   // Abschnitte übers Meer: erst eine Fähre anbieten, denn über Wege kommt man dort selten hin.
   const at = planPoints(), flags = ferryFlags();
-  const sea = flags.map((on, i) => !on && at.length > i + 1 && seaLeg(at[i], at[i + 1]) && confirm(
-    `Zwischen ${at[i].name} und ${at[i + 1].name} liegt Meer.\n\nAls Fähre planen? Mit „Abbrechen“ wird ein Weg gesucht.`));
+  const sea = flags.map((on, i) => !on && at.length > i + 1 && seaLeg(at[i], at[i + 1]) && confirm(seaQuestion(at[i], at[i + 1])));
   if (sea.includes(true)) { rememberPlan(); setFerryFlags(flags.map((on, i) => on || sea[i])); }
   const pts = planPoints(), ferry = ferryFlags(), kms = pts.slice(1).map((q, i) => distance(pts[i], q) / 1000).filter((q, i) => !ferry[i]);
   if (askBeforeCalculating(kms, ASK_KM)
@@ -2036,6 +2073,8 @@ async function fetchPlanRoute(from, profile, onProgress, guide, alive) {
   const r = joinLegs(parts, profile, false);
   r.legs = parts.reduce((sum, q) => sum + (q.legs || 1), 0);
   r.sections = parts.length;
+  const file = parts.find((q) => q.imported);
+  if (file) r.imported = file.imported;      // Belag und Verkehr sind dort unbekannt
   return r;
 }
 
@@ -2684,7 +2723,7 @@ function openSearch(role, viaAt) {
   $("search").hidden = false;
   const input = $("searchInput");
   input.value = "";
-  input.placeholder = role === "start" ? "Start suchen" : role === "via" || role === "edit" ? `${viaWord()} suchen` : "Ziel suchen";
+  input.placeholder = role === "start" ? "Start suchen" : role === "via" || role === "edit" ? `${viaWord()} suchen` : `${PICK_NAMES[role]} suchen`;
   renderResults([]);
   setTimeout(() => input.focus(), 50);
 }
@@ -2704,7 +2743,7 @@ async function search(q) {
   const near = searchRole === "via" && pts.length > 1
     ? (k !== null ? { lat: (pts[k].lat + pts[k + 1].lat) / 2, lon: (pts[k].lon + pts[k + 1].lon) / 2 }
                   : { lat: map.getCenter().lat, lon: map.getCenter().lng })
-    : searchRole === "edit" && plan.vias[k] ? plan.vias[k] : lastFix || start0;
+    : searchRole === "edit" && plan.vias[k] ? plan.vias[k] : searchRole === "next" && plan.dest ? plan.dest : lastFix || start0;
   try {
     const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lang=de&limit=8&lat=${near.lat}&lon=${near.lon}`);
     const json = await res.json();
@@ -2723,7 +2762,7 @@ async function search(q) {
 
 // --- Punkt auf der Karte wählen, statt ihn zu suchen ---
 let picking = null, pickedAt = 0;      // { role, at } solange auf einen Tipp gewartet wird
-const PICK_NAMES = { start: "Start", dest: "Ziel", get via() { return viaWord(); }, get edit() { return viaWord(); } };
+const PICK_NAMES = { start: "Start", dest: "Ziel", next: "Nächstes Ziel", get via() { return viaWord(); }, get edit() { return viaWord(); } };
 const justPicked = () => !!picking || Date.now() - pickedAt < 400;
 
 function startPick(role, at = null) {
@@ -2740,6 +2779,7 @@ function pickAt(ll) {
   picking = null; pickedAt = Date.now();
   if (role === "via") addVia({ lat: wp.lat, lon: wp.lon }, at);
   else if (role === "edit") { replaceVia(at, wp); nameVia(plan.vias[at]); }
+  else if (role === "next") { extendTour(wp); nameVia(wp, true); }
   else { setWaypoint(role, wp); nameVia(wp, true); }
 }
 
@@ -2760,6 +2800,7 @@ function renderResults(results, message) {
     const wp = { name: r.name, lat: r.lat, lon: r.lon };
     if (searchRole === "via") { addVia(wp, searchViaAt); if (plan.rough) showRough(true); }
     else if (searchRole === "edit") { replaceVia(searchViaAt, wp); if (plan.rough) showRough(true); }
+    else if (searchRole === "next") extendTour(wp);
     else setWaypoint(searchRole, wp);
   }));
   const hint = document.createElement("li");
@@ -3329,6 +3370,7 @@ function panelParts(stage, q) {
     if (q.situation === "rough" || q.situation === "open") parts.push("calculate");
     if (q.situation === "error") parts.push("retry");
     if (q.crossing && (done || q.situation === "rough")) parts.push("untangle");
+    if (q.hasDest && !q.round && q.situation !== "busy" && q.situation !== "turn") parts.push("extend");
     if (done && (q.vias > 0 || q.far)) parts.push("toRough");
   }
   if (stage === 2) {
@@ -3496,9 +3538,12 @@ function bodyHTML(has, r) {
       + (has("roundTour") ? `<button data-a="round">${icon("round")}<span>Rundtour</span></button>` : "")
       + `<button data-a="profile" aria-label="Profil: ${esc(profileName(plan.profile))}, ändern">${icon(profileIcon())}<span>${esc(profileName(plan.profile))}</span></button></div>`;
   }
+  if (has("extend") || has("toRough")) {
+    html += '<div class="planRow">' + (has("extend") ? `<button data-a="extend">${icon("arrow")}<span>Weiter ab Ziel</span></button>` : "")
+      + (has("toRough") ? `<button data-a="rough">${icon("pen")}<span>Grob planen</span></button>` : "") + "</div>";
+  }
   if (has("calculate")) html += (plan.rough ? '<div class="small2">Setz zuerst Zwischenhalte: auf die Karte tippen oder den Ort suchen.</div>' : "") + '<button class="go" data-a="calculate">Route berechnen</button>';
   if (has("retry")) html += '<button class="go" data-a="retry">Erneut versuchen</button>';
-  if (has("toRough")) html += `<div class="planRow"><button data-a="rough">${icon("pen")}<span>Grob weiterplanen</span></button></div>`;
   if (has("points") && has("stats")) {
     if (r.legs > (r.sections || 1)) html += `<div class="small2">In ${r.legs} Teilstücken berechnet (Strecke zu lang für eine Anfrage).</div>`;
     if (orsWarning) html += `<div class="small2 warn">Leitweg: ${esc(orsWarning)}</div>`;
@@ -3525,7 +3570,7 @@ function renderPlan() {
   if (key !== lastSituation) { stage = stageFor(stage, situation); lastSituation = key; split = false; profileWin = null; }
   if (mode !== "plan") return;
   document.body.classList.toggle("tightMap", stage === 2 && !split);      // wenig Karte: keine Namensschilder
-  const parts = panelParts(stage, { situation, picking: !!picking, split, hasDest: !!plan.dest, ferries: r && !plan.rough ? ferriesOf(r).length : 0, crossing: plan.round && !hasFerry() && !!untangle(plan.start, plan.vias), imported: !!(r && r.imported), vias: plan.vias.length,
+  const parts = panelParts(stage, { situation, picking: !!picking, split, hasDest: !!plan.dest, round: plan.round, ferries: r && !plan.rough ? ferriesOf(r).length : 0, crossing: plan.round && !hasFerry() && !!untangle(plan.start, plan.vias), imported: !!(r && r.imported), vias: plan.vias.length,
     far: pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000 });
   const has = (x) => parts.includes(x);
   $("planGrip").setAttribute("aria-label", ["Bedienfeld vergrößern", "Alle Details zeigen", "Bedienfeld verkleinern"][split ? 1 : stage]);
@@ -3547,6 +3592,7 @@ $("summary").addEventListener("click", (e) => {
   const i = b.dataset.i === undefined ? null : +b.dataset.i;
   switch (b.dataset.a) {
     case "start": case "dest": openSearch(b.dataset.a); break;
+    case "extend": openSearch("next"); break;
     case "leg": openLegMenu(b, i); break;
     case "ferry": setFerry(i, true); break;
     case "via": openSearch("via", i); break;

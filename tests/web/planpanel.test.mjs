@@ -59,7 +59,7 @@ test("panelParts: Klein zeigt nur die Kopfwerte mit Farbpunkt", () => {
 });
 
 test("panelParts: Mittel zeigt Punkte, Profil und das Wort zum Verkehr", () => {
-  assert.deepEqual(panelParts(MEDIUM, q("done")), ["title", "stats", "trafficWord", "probe", "points", "swap", "addVia", "profile"]);
+  assert.deepEqual(panelParts(MEDIUM, q("done")), ["title", "stats", "trafficWord", "probe", "points", "swap", "addVia", "profile", "extend"]);
   assert.deepEqual(panelParts(MEDIUM, q("empty")), ["question", "points", "roundTour", "profile"]);
 });
 
@@ -112,4 +112,10 @@ test("panelParts: Sortieren nur bei einer Kreuzung und nicht während der Berech
   const shows = (stage, situation, crossing) => panelParts(stage, q(situation, { crossing, vias: 4 })).includes("untangle");
   assert.ok(shows(MEDIUM, "done", true) && shows(LARGE, "done", true) && shows(MEDIUM, "rough", true));
   assert.ok(!shows(MEDIUM, "done", false) && !shows(MEDIUM, "busy", true) && !shows(SMALL, "done", true));
+});
+
+test("panelParts: „Weiter ab Ziel“ bei jeder Tour mit Ziel, nicht bei Rundtouren (A-022)", () => {
+  const shows = (situation, more) => panelParts(MEDIUM, q(situation, more)).includes("extend");
+  assert.ok(shows("done") && shows("rough") && shows("error") && shows("open"));
+  assert.ok(!shows("empty") && !shows("busy") && !shows("done", { round: true }));
 });
