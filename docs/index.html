@@ -188,6 +188,9 @@
   .stages .name { flex:1; }
   .stages .num { display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px;
                    border-radius:50%; background:#fff; color:#222; font-size:12px; font-weight:700; }
+  .routeTag { border:2px solid #fff; border-radius:9px; padding:0 8px; color:#fff; font:700 13px/22px system-ui,sans-serif; box-shadow:0 1px 5px rgba(0,0,0,.4); cursor:pointer; }
+  .tightMap .routeTag { display:none; }
+  .routeTag::before { content:""; position:absolute; inset:-9px -4px; } .routeTag.on { font-size:15px; line-height:26px; z-index:2; cursor:default; }
   /* Etappenende: Fähnchen, der Fuß der Stange steht auf der Route */
   .stageFlag { width:44px; height:44px; cursor:grab; }
   .stageFlag i { position:absolute; left:21px; bottom:22px; width:2px; height:34px; background:#222; }
@@ -213,7 +216,7 @@
           font-size:13px; min-height:22px; color:#c3c7ce; font-variant-numeric:tabular-nums; }
   .rleg.long { border-left-color:var(--orange); color:#ffb26b; }
   .rleg button { margin-left:auto; border:0; background:none; color:#fff; font-size:14px; font-weight:600; }
-  .swatch { display:inline-block; width:16px; height:4px; border-radius:2px; }
+  .swatch { width:26px; height:8px; border-radius:4px; flex:none; border:1.5px solid #fff; box-sizing:content-box; }
   .compare button { display:flex; gap:8px; align-items:center; background:none; border:0; border-top:1px solid rgba(255,255,255,.12); padding:0; text-align:left; }
   .compare .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .compare [aria-pressed=true] { font-weight:700; }
@@ -434,13 +437,16 @@ map.on("load", () => {
     paint: { "line-color": ["case", ["get", "long"], "#ff8a1f", "#2b6fd6"], "line-width": 4, "line-dasharray": [2, 1.5] } });
   map.addLayer({ id: "pending", type: "line", source: "pending",
     paint: { "line-color": "#333", "line-opacity": 0.6, "line-width": 3, "line-dasharray": [2, 2] } });
-  map.addLayer({ id: "alts", type: "line", source: "alts",
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": ["get", "color"], "line-opacity": 0.6, "line-width": 4 } });
-  map.addLayer({ id: "alts-hit", type: "line", source: "alts", paint: { "line-color": "#000", "line-opacity": 0, "line-width": 22 } });
-  map.addLayer({ id: "route", type: "line", source: "route",
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#7340e6", "line-opacity": 0.75, "line-width": 7 } });
+  // Verglichene Routen: deckend, mit weißem Rand und nebeneinander versetzt, damit gemeinsame Stücke alle Farben zeigen.
+  const round = { "line-cap": "round", "line-join": "round" };
+  map.addLayer({ id: "alts-casing", type: "line", source: "alts", layout: round,
+    paint: { "line-color": "#fff", "line-width": 8, "line-offset": ["get", "lane"] } });
+  map.addLayer({ id: "alts", type: "line", source: "alts", layout: round,
+    paint: { "line-color": ["get", "color"], "line-width": 5, "line-offset": ["get", "lane"] } });
+  map.addLayer({ id: "alts-hit", type: "line", source: "alts",
+    paint: { "line-color": "#000", "line-opacity": 0, "line-width": 16, "line-offset": ["get", "lane"] } });
+  map.addLayer({ id: "route-casing", type: "line", source: "route", layout: round, paint: { "line-color": "#fff", "line-width": 12 } });
+  map.addLayer({ id: "route", type: "line", source: "route", layout: round, paint: { "line-color": "#7b2ff7", "line-width": 8 } });
   map.addSource("sel", { type: "geojson", data: emptyLine });
   map.addLayer({ id: "sel-casing", type: "line", source: "sel", layout: { "line-cap": "round", "line-join": "round" },
     paint: { "line-color": "#fff", "line-width": 12 } });
@@ -485,6 +491,8 @@ map.on("load", () => {
     if (d !== null) showHover(d); else if (mode === "plan" && !plan.rough) hideHover();
   });
   map.getCanvas().addEventListener("mouseleave", () => { if (mouseProbe) { mouseProbe = false; hideHover(); } });
+  // Glättung der versetzten Linien an den Zoom anpassen.
+  map.on("zoomend", () => { if (mode === "plan" && routeTags.length) showAlternatives(); });
   map.on("mouseenter", "alts-hit", () => (map.getCanvas().style.cursor = "pointer"));
   map.on("mouseleave", "alts-hit", () => (map.getCanvas().style.cursor = ""));
 });
@@ -907,13 +915,13 @@ function clearTrack() {
 // =====================================================================
 // Jedes Profil hat eine eigene Linienfarbe, damit sich verglichene Routen auf der Karte unterscheiden.
 const PROFILES = [
-  { id: "trekking", name: "Trekking", color: "#7340e6" },
-  { id: "fastbike", name: "Schnell (Rennrad)", short: "Rennrad", color: "#1f6fd1" },
-  { id: "fastbike-lowtraffic", name: "Schnell & autoarm", short: "Autoarm", color: "#0f9e86" },
-  { id: "safety", name: "Ruhig & sicher", short: "Ruhig", color: "#d63384" },
-  { id: "gravel", name: "Gravel", color: "#9a5b1f" },
+  { id: "trekking", name: "Trekking", color: "#7b2ff7" },
+  { id: "fastbike", name: "Schnell (Rennrad)", short: "Rennrad", color: "#0072e5" },
+  { id: "fastbike-lowtraffic", name: "Schnell & autoarm", short: "Autoarm", color: "#00a5bd" },
+  { id: "safety", name: "Ruhig & sicher", short: "Ruhig", color: "#e6007e" },
+  { id: "gravel", name: "Gravel", color: "#8a4b08" },
   // Zu Fuß: Wanderprofil von BRouter, Zeiten in Gehtempo. Nicht Teil von „Alle Profile berechnen“.
-  { id: "hiking-mountain", name: "Hiking", color: "#3f7d20", foot: true },
+  { id: "hiking-mountain", name: "Hiking", color: "#1b7f3b", foot: true },
 ];
 const BIKE_PROFILES = PROFILES.filter((p) => !p.foot);
 const profileOf = (id) => PROFILES.find((p) => p.id === id) || PROFILES[0];
@@ -1862,8 +1870,73 @@ function showAlternatives() {
   const src = map.getSource && map.getSource("alts");
   if (!src) return;
   const alts = mode === "plan" && plan.route && !plan.rough
-    ? PROFILES.filter((p) => p.id !== plan.route.profile && comparisons[p.id]).map((p) => lineOf(comparisons[p.id])) : [];
-  src.setData({ type: "FeatureCollection", features: alts });
+    ? PROFILES.filter((p) => p.id !== plan.route.profile && comparisons[p.id]).map((p) => comparisons[p.id]) : [];
+  const lanes = laneOffsets(alts.length, 7), mpp = 78271.52 * Math.cos(map.getCenter().lat * Math.PI / 180) / 2 ** map.getZoom();
+  src.setData({ type: "FeatureCollection", features: alts.map((r, i) => {
+    const f = lineOf(r);
+    f.geometry.coordinates = smoothLine(r.points, 7 * mpp).map((p) => [p.lon, p.lat]);      // je nach Zoom, siehe zoomend
+    return { ...f, properties: { ...f.properties, lane: lanes[i] } };
+  }) });
+  // Beim Vergleichen die Karte blasser zeigen, dann treten die Farben hervor.
+  for (const k of Object.keys(STYLES)) {
+    map.setPaintProperty("tiles-" + k, "raster-saturation", alts.length ? -0.75 : 0);
+    map.setPaintProperty("tiles-" + k, "raster-brightness-min", alts.length ? 0.2 : 0);
+  }
+  showRouteTags(alts);
+}
+
+/** Seitlicher Versatz (Pixel) für `n` Linien neben der gewählten Route: abwechselnd rechts und links, nie in der Mitte. */
+function laneOffsets(n, step) {
+  return Array.from({ length: n }, (_, i) => (i % 2 ? -1 : 1) * step * (1 + Math.floor(i / 2)));
+}
+
+/**
+ * Platz für ein Schild an der Route `points`: { index, dist }. `dist` ist der größte Abstand (Meter) zu allen `others`
+ * (Listen von Punkten). Unter den Stellen mit mindestens halb so viel Abstand gewinnt die, die am weitesten von den
+ * schon vergebenen Plätzen `taken` weg liegt.
+ */
+function tagPlace(points, others, taken) {
+  const apart = points.map((p) => Math.min(...others.map((o) => Math.min(...o.map((q) => distance(p, q))))));
+  const dist = Math.max(...apart);
+  let index = apart.indexOf(dist), room = -1;
+  if (taken.length) points.forEach((p, i) => {
+    const d = Math.min(...taken.map((q) => distance(p, q)));
+    if (apart[i] >= dist / 2 && d > room) { room = d; index = i; }
+  });
+  return { index, dist };
+}
+
+/** Linie für die versetzte Darstellung glätten: Punkte im Abstand von mindestens `min` Metern, sonst gibt es Zacken an Ecken. */
+function smoothLine(points, min) {
+  const thin = points.filter((p, i) => i === 0 || i === points.length - 1);
+  let last = points[0];
+  const mid = points.slice(1, -1).filter((p) => { if (distance(last, p) < min) return false; last = p; return true; });
+  const all = [thin[0], ...mid, thin[thin.length - 1]];
+  // Gleitendes Mittel über drei Punkte, Enden bleiben.
+  return all.map((p, i) => (i === 0 || i === all.length - 1 ? p
+    : { lat: (all[i - 1].lat + p.lat + all[i + 1].lat) / 3, lon: (all[i - 1].lon + p.lon + all[i + 1].lon) / 3 }));
+}
+
+let routeTags = [], routeTagKey = "";
+/** Namensschilder an den verglichenen Routen, dort wo sie am weitesten auseinanderliegen. Antippen wählt die Route. */
+function showRouteTags(alts) {
+  const all = alts.length ? [plan.route, ...alts] : [], key = all.map((r) => r.id).join();
+  if (key === routeTagKey) return;
+  routeTagKey = key;
+  routeTags.forEach((m) => m.remove());
+  const thin = all.map((r) => r.points.filter((_, i) => i % Math.ceil(r.points.length / 80) === 0)), taken = [];
+  routeTags = all.flatMap((r, i) => {
+    const at = tagPlace(thin[i], thin.filter((_, k) => k !== i), taken);
+    if (at.dist < routeLength(r) * 0.004) return [];      // verläuft (fast) wie eine andere: kein eigenes Schild
+    const p = profileOf(r.profile), q = thin[i][at.index], el = document.createElement("button");
+    taken.push(q);
+    el.className = "routeTag" + (i ? "" : " on");
+    el.textContent = p.short || p.name;
+    el.style.background = p.color;
+    el.setAttribute("aria-label", i ? `Route ${p.name} wählen` : `Gewählte Route: ${p.name}`);
+    if (i) el.addEventListener("click", (e) => { e.stopPropagation(); setProfile(r.profile); });
+    return [new maplibregl.Marker({ element: el }).setLngLat([q.lon, q.lat]).addTo(map)];
+  });
 }
 
 /** Gestrichelte Luftlinie über die Punkte, solange die Route berechnet wird. */
@@ -2872,6 +2945,7 @@ function renderPlan() {
   const key = situation === "done" ? "done" + r.id : situation;
   if (key !== lastSituation) { stage = stageFor(stage, situation); lastSituation = key; split = false; profileWin = null; }
   if (mode !== "plan") return;
+  document.body.classList.toggle("tightMap", stage === 2 && !split);      // wenig Karte: keine Namensschilder
   const parts = panelParts(stage, { situation, split, hasDest: !!plan.dest, imported: !!(r && r.imported), vias: plan.vias.length,
     far: pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000 });
   const has = (x) => parts.includes(x);

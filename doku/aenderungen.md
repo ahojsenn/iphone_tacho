@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-26
 
+- Web-App: Verglichene Routen deutlicher, nebeneinander versetzt und mit Namen auf der Karte
+  ([A-014](anforderungen/A-014-routen-vergleichen.md)).
 - Web-App: Startbildschirm mit den Knöpfen „Fahren“ und „Planen“ ([A-013](anforderungen/A-013-startbildschirm.md)).
 - Web-App: Profil „Hiking“ für Fußwege, ganz unten in der Auswahl ([A-012](anforderungen/A-012-profil-hiking.md)).
 - Web-App, geteilte Ansicht mit der Maus: Die markierte Stelle bleibt nach dem Klick sichtbar.
