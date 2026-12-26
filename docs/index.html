@@ -229,6 +229,20 @@
   .compare [aria-pressed=true] { font-weight:700; }
 
   /* Menüs (Kartenstil, Profil, Punkt setzen) */
+  /* Highlights aus Wikipedia: kleine runde Zeichen, Trefferfläche 44 × 44 */
+  .sight { width:28px; height:28px; border-radius:50%; background:#fff; border:2px solid #7a4a12; box-sizing:border-box; cursor:pointer;
+           display:flex; align-items:center; justify-content:center; font-size:15px; line-height:1; box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  .sight::before { content:""; position:absolute; inset:-10px; }
+  #place { position:fixed; z-index:19; left:8px; right:8px; bottom:calc(8px + var(--sab)); max-width:520px; margin:0 auto; background:rgba(20,25,31,.98);
+           border-radius:20px; overflow:hidden; box-shadow:0 6px 24px rgba(0,0,0,.45); max-height:calc(100dvh - 120px); overflow-y:auto; }
+  #place img { display:block; width:100%; height:150px; object-fit:cover; background:#2b323b; }
+  #place .text { padding:12px 14px 14px; }
+  #place b { display:block; font-size:17px; padding-right:44px; } #place small { display:block; font-size:13px; color:#c3c7ce; margin-top:2px; }
+  #place p { margin:8px 0 0; font-size:14px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; }
+  #place a { flex:1; min-height:44px; display:flex; align-items:center; justify-content:center; border-radius:12px; background:rgba(255,255,255,.12);
+             color:#fff; font-size:15px; font-weight:600; text-decoration:none; }
+  #place .planRow button { min-height:44px; color:#fff; } #place .planRow .main { background:var(--orange); color:#111; }
+  #placeClose { position:absolute; right:8px; top:8px; width:44px; height:44px; border:0; border-radius:50%; background:rgba(0,0,0,.6); color:#fff; font-size:18px; }
   #menuBack { position:fixed; inset:0; z-index:20; }
   #menu { position:fixed; z-index:21; min-width:220px; max-width:calc(100vw - 20px); background:rgba(30,34,40,.97);
     border-radius:14px; padding:6px 0; box-shadow:0 8px 30px rgba(0,0,0,.4);
@@ -317,6 +331,12 @@
   </div>
   <div id="attr"></div>
 
+  <div id="place" role="dialog" aria-label="Sehenswürdigkeit" hidden>
+    <img alt="" hidden>
+    <button id="placeClose" aria-label="Schließen">✕</button>
+    <div class="text"><b></b><small></small><p></p>
+      <div class="planRow"><button class="main" id="placeUse"></button><a target="_blank" rel="noopener">Artikel ↗</a></div></div>
+  </div>
   <div id="menuBack" hidden></div>
   <div id="menu" hidden></div>
 
@@ -520,8 +540,156 @@ function setStyle(id) {
   renderStyle();
 }
 function renderStyle() {
-  $("attr").innerHTML = STYLES[styleId].attr;
+  $("attr").innerHTML = STYLES[styleId].attr
+    + (sightsOn ? ' · Highlights: <a href="https://de.wikipedia.org" target="_blank" rel="noopener">Wikipedia</a>' + (sightsClose() ? "" : " (heranzoomen)") : "");
 }
+
+// =====================================================================
+// Highlights: Sehenswürdigkeiten aus der deutschen Wikipedia im sichtbaren Ausschnitt.
+// Abgefragt wird nur bei eingeschaltetem Schalter, je Gitterfeld einmal und nacheinander.
+// =====================================================================
+const SIGHTS_ZOOM = 10.5, SIGHTS_MAX = 25, WIKI = "https://de.wikipedia.org";
+let sightsOn = store.get("tacho.highlights", false), sightMarkers = [], sightsBusy = false, sightsFailed = false;
+const sightCells = new Map();      // Gitterfeld → gefundene Orte
+const sightsClose = () => map.getZoom() >= SIGHTS_ZOOM;
+
+/** Zeichen für eine Sehenswürdigkeit oder null, wenn der Artikel keine beschreibt (Orte, Firmen, Behörden, Bahnhöfe …). */
+function sightKind(title, description) {
+  // Nur das, was der Ort ist: „Kirchengebäude in Köln, Deutschland“ → „Kirchengebäude“.
+  const head = (description || "").split(/[,;(]|\s(?:in|im|an|am|auf|bei|beim|von|vom|der|des|die|das|einer|eines|zur|zum|für|über|aus|mit|nahe|bis|innerhalb|südlich|nördlich|östlich|westlich)\s/i)[0].trim();
+  const kinds = [
+    ["⛪", "kirche|kirchen|kirchengebäude|kirchenbau|kirchenbauwerk|kathedrale|dom|münster|basilika|kapelle|kloster|abtei|stift|synagoge|moschee|klosteranlage|wallfahrtskirche"],
+    ["🏰", "burg|burgruine|burganlage|schloss|schlossanlage|palast|palais|palazzo|ruine|festung|kastell|zitadelle|stadtmauer|stadttor|stadttorburg|torburg|herrenhaus|residenz|wasserschloss"],
+    ["🏛️", "museum|theater|opernhaus|oper|konzerthaus|tempel|amphitheater|aquädukt|triumphbogen|ehrenbogen|ausgrabungsstätte|stätte|fundstätte|therme|thermen|galerie|welterbestätte|welterbe|rathaus|rathausgebäude"],
+    ["🗿", "denkmal|mahnmal|ehrenmal|baudenkmal|kulturdenkmal|industriedenkmal|naturdenkmal|brunnen|statue|skulptur|plastik|gedenkstätte|megalithanlage|großsteingrab|hünengrab"],
+    ["🗼", "turm|leuchtturm|windmühle|wassermühle|mühle"],
+    ["🌉", "brücke|viadukt|schleuse|schiffshebewerk"],
+    ["🌳", "park|parkanlage|garten|gartenanlage|tierpark|zoo|naturschutzgebiet|nationalpark|naturpark|wald|heide|moor"],
+    ["⛰️", "berg|gipfel|höhle|tropfsteinhöhle|schlucht|klamm|klippe|felsen|vulkan|gebirgspass|pass|insel|strand|bucht"],
+    ["💧", "see|stausee|talsperre|wasserfall|quelle|bergsee|binnensee"],
+    ["🏘", "platz|marktplatz|altstadt|freilichtmuseum"],
+  ];
+  const find = (text) => { for (const [icon, words] of kinds) if (new RegExp(`(^|[^\\p{L}])\\p{L}*(?:${words})($|[^\\p{L}])`, "iu").test(text)) return icon; return null; };
+  if (/(gewerbe|industrie|technologie|wind|solar|fuhr|frei|bau|sport|spiel|flug|park|stell|messe|camping|golf|arbeits)(park|platz)|(hoch)?schule|weltkrieg/i.test(head)) return null;
+  const kind = find(head);
+  if (kind) return kind;
+  // Unklare Beschreibung („ehemaliges Gebäude“, „eine der 12 romanischen Kirchen“) oder keine: der Titel entscheidet, aber ohne „-burg“ (Hamburg).
+  if (!/^((ehemalige[rs]?|denkmalgeschützte[rs]?|historische[rs]?) ?)?(eine?[rs]?|bauwerk|gebäude|bauensemble)?$/i.test(head)) return null;
+  if (/^(St\.|Sankt) /.test(title)) return "⛪";
+  const name = title.replace(/\s*\(.*\)$/, "").replace(/(^|[\s-])\p{L}*(?<!tor)burg(?=$|[\s-])/giu, " ");
+  return /^(Burg|Schloss|Festung) /.test(title) ? "🏰" : find(name);
+}
+
+/** Orte so auswählen, dass die bedeutendsten (lange Artikel) zuerst kommen und sich keine zwei überdecken; `px`: [x, y] je Ort. */
+function pickSights(list, px, max, gap) {
+  const out = [];
+  for (const i of list.map((_, k) => k).sort((a, b) => list[b].length - list[a].length)) {
+    if (out.length >= max) break;
+    if (out.every((k) => Math.hypot(px[k][0] - px[i][0], px[k][1] - px[i][1]) >= gap)) out.push(i);
+  }
+  return out;
+}
+
+/** Gitterfelder des sichtbaren Ausschnitts mit Mitte und Umkreis, von der Bildmitte nach außen. */
+function sightGrid(west, south, east, north, z) {
+  const n = 2 ** z, X = (lon) => Math.floor((lon + 180) / 360 * n), rad = Math.PI / 180;
+  const Y = (lat) => Math.floor((1 - Math.log(Math.tan(lat * rad) + 1 / Math.cos(lat * rad)) / Math.PI) / 2 * n);
+  const lonOf = (x) => x / n * 360 - 180, latOf = (y) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) / rad;
+  const out = [], mx = (X(west) + X(east)) / 2, my = (Y(north) + Y(south)) / 2;
+  for (let x = X(west); x <= X(east); x++) for (let y = Y(north); y <= Y(south); y++) {
+    const c = { lat: latOf(y + 0.5), lon: lonOf(x + 0.5) };
+    out.push({ key: `${z}/${x}/${y}`, ...c, radius: Math.min(10000, Math.ceil(distance(c, { lat: latOf(y + 1), lon: lonOf(x) }))), far: Math.hypot(x - mx, y - my) });
+  }
+  return out.sort((a, b) => a.far - b.far);
+}
+
+function visibleCells() {
+  if (!sightsOn || !sightsClose()) return [];
+  const b = map.getBounds();
+  return sightGrid(b.getWest(), b.getSouth(), b.getEast(), b.getNorth(), map.getZoom() < 12.5 ? 11 : 12);
+}
+
+async function fetchSights(cell) {
+  const q = new URLSearchParams({ action: "query", format: "json", formatversion: "2", origin: "*", generator: "geosearch",
+    ggscoord: `${cell.lat.toFixed(4)}|${cell.lon.toFixed(4)}`, ggsradius: String(cell.radius), ggslimit: "500", prop: "coordinates|description|info", colimit: "500" });
+  const json = await (await fetch(`${WIKI}/w/api.php?${q}`)).json();
+  return ((json.query && json.query.pages) || []).flatMap((p) => {
+    const at = p.coordinates && p.coordinates[0], icon = at && sightKind(p.title, p.description);
+    return icon ? [{ id: p.pageid, title: p.title, description: p.description || "", lat: at.lat, lon: at.lon, length: p.length || 0, icon }] : [];
+  });
+}
+
+async function loadSights() {
+  if (sightsBusy) return;
+  sightsBusy = true; sightsFailed = false;
+  try {
+    for (let cell; (cell = visibleCells().find((c) => !sightCells.has(c.key)));) {
+      sightCells.set(cell.key, await fetchSights(cell));
+      if (sightCells.size > 80) sightCells.delete(sightCells.keys().next().value);
+      showSights();
+    }
+  } catch (e) { sightsFailed = true; console.warn("Highlights:", e.message); }
+  sightsBusy = false;
+}
+
+function showSights() {
+  sightMarkers.forEach((m) => m.remove());
+  sightMarkers = [];
+  const all = new Map(), b = map.getBounds();
+  for (const c of visibleCells()) for (const s of sightCells.get(c.key) || []) if (b.contains([s.lon, s.lat])) all.set(s.id, s);
+  const list = [...all.values()], px = list.map((s) => { const q = map.project([s.lon, s.lat]); return [q.x, q.y]; });
+  for (const i of pickSights(list, px, SIGHTS_MAX, 44)) {
+    const s = list[i], el = document.createElement("button");
+    el.className = "sight"; el.textContent = s.icon; el.title = s.title; el.setAttribute("aria-label", s.title);
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (afterPress()) return;
+      if (picking) pickAt({ lat: s.lat, lng: s.lon }, s.title); else openPlace(s);
+    });
+    sightMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([s.lon, s.lat]).addTo(map));
+  }
+}
+
+function toggleSights() {
+  sightsOn = !sightsOn; store.set("tacho.highlights", sightsOn);
+  if (!sightsOn) $("place").hidden = true;
+  renderStyle(); showSights(); loadSights();
+}
+const sightsText = () => !sightsOn ? "Sehenswürdigkeiten aus Wikipedia" : !sightsClose() ? "Näher heranzoomen, dann erscheinen sie"
+  : sightsFailed ? "Wikipedia ist gerade nicht erreichbar" : "Antippen zeigt Bild und Text";
+
+let place = null;
+/** Karte zu einer Sehenswürdigkeit; Bild und Text kommen nach. */
+async function openPlace(s) {
+  place = s;
+  const box = $("place"), img = box.querySelector("img"), text = box.querySelector("p");
+  img.hidden = true; img.removeAttribute("src");
+  box.querySelector("b").textContent = s.title;
+  box.querySelector("small").textContent = s.description;
+  box.querySelector("a").href = `${WIKI}/wiki/${encodeURIComponent(s.title.replace(/ /g, "_"))}`;
+  text.textContent = "…";
+  $("placeUse").hidden = mode !== "plan";
+  $("placeUse").textContent = plan.dest ? `Als ${viaWord()}` : "Als Ziel";
+  box.hidden = false;
+  try {
+    const r = await (await fetch(`${WIKI}/api/rest_v1/page/summary/${encodeURIComponent(s.title.replace(/ /g, "_"))}`)).json();
+    if (place !== s) return;
+    text.textContent = r.extract || "";
+    if (r.thumbnail && /^https:/.test(r.thumbnail.source)) { img.src = r.thumbnail.source; img.hidden = false; }
+  } catch { if (place === s) text.textContent = "Text gerade nicht erreichbar."; }
+}
+$("placeClose").addEventListener("click", () => { place = null; $("place").hidden = true; });
+$("placeUse").addEventListener("click", () => {
+  const s = place, wp = { name: s.title.replace(/\s*\(.*\)$/, ""), lat: s.lat, lon: s.lon };
+  place = null; $("place").hidden = true;
+  if (plan.dest) { addVia(wp); if (plan.rough) showRough(true); } else setWaypoint("dest", wp);
+});
+let sightTimer = null;
+map.on("moveend", () => {
+  if (!sightsOn) return;
+  clearTimeout(sightTimer);
+  sightTimer = setTimeout(() => { renderStyle(); showSights(); loadSights(); }, 300);
+});
 
 // --- Folgen: eigene Position waagerecht mittig, ein Drittel über dem unteren Rand ---
 let following = true;
@@ -2633,7 +2801,8 @@ $("menuBack").addEventListener("click", () => { if (!afterPress()) closeMenu(); 
 function openStyleMenu(anchor) {
   // Bleibt offen, damit man die Karten direkt vergleichen kann.
   openMenu(anchor, () => [{ title: "Karte" },
-    ...Object.entries(STYLES).map(([id, s]) => ({ label: s.name, checked: id === styleId, keep: true, action: () => setStyle(id) }))]);
+    ...Object.entries(STYLES).map(([id, s]) => ({ label: s.name, checked: id === styleId, keep: true, action: () => setStyle(id) })),
+    "-", { label: "🏰 Highlights", sub: sightsText(), checked: sightsOn, keep: true, action: toggleSights }]);
 }
 
 /** Menü rechts oben. Beim Planen stehen seltene Dinge in Untermenüs, damit es kurz bleibt. */
@@ -2646,7 +2815,7 @@ function mainMenu() {
     { label: "🚲 Fahren", checked: mode === "ride", action: () => openMode("ride") },
     { label: "🗺 Planen", checked: mode === "plan", action: () => setMode("plan") },
     "-",
-    { label: `🗾 Karte: ${STYLES[styleId].short} …`, action: () => setTimeout(() => openStyleMenu($("burger")), 0) },
+    { label: `🗾 Karte: ${STYLES[styleId].short} …`, sub: sightsOn ? "mit Highlights" : "", action: () => setTimeout(() => openStyleMenu($("burger")), 0) },
     ...(mode === "plan" ? [
       "-", { title: "Geplante Tour" },
       { label: "🔍 Tour zeigen", disabled: !canTour, action: showTour },
@@ -2774,13 +2943,14 @@ function startPick(role, at = null) {
 function cancelPick() { picking = null; renderPlan(); }
 
 /** Angetippte Stelle übernehmen; der Name (Straße oder Ort) kommt nach. */
-function pickAt(ll) {
-  const { role, at } = picking, wp = { name: "Punkt auf der Karte", lat: ll.lat, lon: ll.lng };
+function pickAt(ll, name) {
+  const { role, at } = picking, wp = { name: name || "Punkt auf der Karte", lat: ll.lat, lon: ll.lng };
   picking = null; pickedAt = Date.now();
-  if (role === "via") addVia({ lat: wp.lat, lon: wp.lon }, at);
-  else if (role === "edit") { replaceVia(at, wp); nameVia(plan.vias[at]); }
-  else if (role === "next") { extendTour(wp); nameVia(wp, true); }
-  else { setWaypoint(role, wp); nameVia(wp, true); }
+  if (role === "via") { addVia({ name, lat: wp.lat, lon: wp.lon }, at); return; }
+  if (role === "edit") replaceVia(at, wp);
+  else if (role === "next") extendTour(wp);
+  else setWaypoint(role, wp);
+  if (!name) nameVia(role === "edit" ? plan.vias[at] : wp, role !== "edit");
 }
 
 function renderResults(results, message) {
@@ -3688,6 +3858,7 @@ function renderRideInfo() {
 function setMode(m) {
   hideHover();
   picking = null;
+  place = null; $("place").hidden = true;
   mode = m;
   store.set("tacho.mode", m);
   $("rideTop").hidden = m !== "ride";
@@ -3820,6 +3991,7 @@ if ("serviceWorker" in navigator && (location.protocol === "https:" || location.
 }
 
 renderStyle();
+if (sightsOn) map.once("load", () => { renderStyle(); showSights(); loadSights(); });
 renderTrackButtons();
 redrawTrack();
 setMode(mode);
