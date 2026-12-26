@@ -37,6 +37,7 @@ Die veröffentlichte Web-App liegt in [`docs/`](../docs/) und ist nicht Teil die
 | [A-012](anforderungen/A-012-profil-hiking.md) | Profil „Hiking“ für Fußwege (Web-App) | mittel | umgesetzt |
 | [A-013](anforderungen/A-013-startbildschirm.md) | Startbildschirm mit „Fahren“ und „Planen“ (Web-App) | mittel | umgesetzt |
 | [A-014](anforderungen/A-014-routen-vergleichen.md) | Verglichene Routen auf der Karte deutlich zeigen (Web-App) | mittel | umgesetzt |
+| [A-015](anforderungen/A-015-standort-beim-planen.md) | Eigener Standort beim Planen (Web-App) | hoch | umgesetzt |
 
 Neue Anforderungen entstehen aus der [Vorlage](anforderungen/_vorlage.md).
 

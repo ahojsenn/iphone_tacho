@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-26
 
+- Web-App: Beim Planen startet die Karte an der eigenen Position; fehlt der Standort, steht dort warum
+  ([A-015](anforderungen/A-015-standort-beim-planen.md)).
 - Web-App: Verglichene Routen deutlicher, nebeneinander versetzt und mit Namen auf der Karte
   ([A-014](anforderungen/A-014-routen-vergleichen.md)).
 - Web-App: Startbildschirm mit den Knöpfen „Fahren“ und „Planen“ ([A-013](anforderungen/A-013-startbildschirm.md)).

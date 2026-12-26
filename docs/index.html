@@ -95,6 +95,8 @@
   .pt .name { flex:1; min-width:0; gap:11px; justify-content:flex-start; text-align:left; font-size:16px; padding:0 4px; }
   .pt .name span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .pt .name.placeholder span:last-child { opacity:.7; }
+  .geoHint { margin:0 0 6px 14px; padding-left:21px; border-left:2px dashed rgba(255,255,255,.35); font-size:13px; line-height:1.4; color:#ffcf9f; }
+  .geoHint button { display:block; border:0; border-radius:12px; padding:0 14px; margin-top:6px; background:rgba(255,255,255,.12); font-size:14px; font-weight:600; }
   .planRow { display:flex; gap:8px; margin-top:8px; }
   .planRow button, .seg button { border:0; border-radius:12px; background:rgba(255,255,255,.12); font-size:15px; font-weight:600; }
   .planRow button { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:8px; padding:0 10px; }
@@ -285,6 +287,9 @@
       </svg>
     </button>
     <button id="recBtn" class="btn round" hidden><i></i></button>
+    <button id="locate" class="btn round" aria-label="Meine Position zeigen" title="Meine Position" hidden>
+      <svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 5.500a5.500 5.500 0 1 0 0 11a5.500 5.500 0 1 0 0-11M11 1.500v4M11 16.500v4M1.500 11h4M16.500 11h4"/></svg>
+    </button>
     <button id="undo" class="btn round" aria-label="Letzte Änderung an der Tour rückgängig machen" title="Rückgängig" hidden>
       <svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><path d="M8 4L3 9l5 5M3 9h10a5 5 0 0 1 0 10H8"/></svg>
     </button>
@@ -394,7 +399,8 @@ if (!STYLES[styleId]) styleId = "osm";
 // =====================================================================
 // Karte
 // =====================================================================
-const start0 = store.get("tacho.lastPos", { lat: 52.5145, lon: 13.3501 });
+const lastPos = store.get("tacho.lastPos", null);
+const start0 = lastPos || { lat: 51.1, lon: 10.3 };      // noch nie eine Position: ganz Deutschland statt eines festen Orts
 const map = new maplibregl.Map({
   container: "map",
   style: {
@@ -408,7 +414,7 @@ const map = new maplibregl.Map({
     ],
   },
   center: [start0.lon, start0.lat],
-  zoom: 16,
+  zoom: lastPos ? (mode === "plan" ? 13 : 16) : 5,
   maxZoom: 20,
   attributionControl: false,
   dragRotate: false,
@@ -630,6 +636,7 @@ function onPosition(pos) {
   recentFixes.push(fix);
   while (recentFixes.length && fix.t - recentFixes[0].t > 60000) recentFixes.shift();
   if (!prevFix || fix.t - prevFix.t >= 1000) prevFix = fix;
+  const first = !lastFix;
   lastFix = fix;
   altitude = typeof c.altitude === "number" && (c.altitudeAccuracy == null || c.altitudeAccuracy <= 30) ? c.altitude : null;
   if (!DEMO) store.set("tacho.lastPos", { lat: fix.lat, lon: fix.lon });
@@ -645,6 +652,8 @@ function onPosition(pos) {
   follow();
   renderRideInfo();
   prefetchAhead();
+  setGeoState("ok");
+  if (first) onFirstFix();
 }
 
 // =====================================================================
@@ -704,7 +713,62 @@ function onPositionError(err) {
     3: "GPS antwortet nicht. Wartet weiter …",
   };
   statusEl.textContent = texts[err.code] || err.message;
+  if (!lastFix || err.code === 1) setGeoState(err.code === 1 ? "denied" : "missing");
 }
+
+// --- Standort anfragen; beim Planen steht der Stand direkt unter „Meine Position“ ---
+let geoState = "off";       // "off" (noch nicht gefragt), "waiting", "ok", "denied", "missing", "insecure"
+let geoWatch = null, mapTouched = false;
+
+/** Hinweis unter „Meine Position“: { text, button } oder null, wenn alles in Ordnung ist. */
+function locationHint(state) {
+  return {
+    off: { text: "Standort noch nicht abgefragt.", button: "Standort verwenden" },
+    waiting: { text: "Standort wird gesucht …", button: "" },
+    denied: { text: "Kein Zugriff auf den Standort. iPhone: Einstellungen → Datenschutz & Sicherheit → Ortungsdienste → Safari-Websites "
+      + "(bzw. Tacho) auf „Beim Verwenden“ stellen, dann hier erneut versuchen.", button: "Erneut versuchen" },
+    missing: { text: "Kein Standortsignal. Draußen oder am Fenster geht es meist schneller.", button: "Erneut versuchen" },
+    insecure: { text: "Standort nur über HTTPS verfügbar.", button: "" },
+  }[state] || null;
+}
+
+function setGeoState(s) {
+  if (geoState === s) return;
+  geoState = s;
+  if (mode === "plan" && !drag) renderPlan();
+}
+
+/** Standort (neu) anfragen. Aus einem Tippen heraus aufrufen, dann fragt Safari zuverlässig nach. */
+function startLocation() {
+  if (DEMO) return;
+  if (!window.isSecureContext || !("geolocation" in navigator)) { statusEl.textContent = "Standort nur über HTTPS verfügbar."; setGeoState("insecure"); return; }
+  statusEl.textContent = "Warte auf GPS …";
+  if (!lastFix) setGeoState("waiting");
+  if (geoWatch !== null) navigator.geolocation.clearWatch(geoWatch);
+  geoWatch = navigator.geolocation.watchPosition(onPosition, onPositionError, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+  // Dazu eine schnelle, grobe Position (WLAN, Mobilfunk): Drinnen kommt das genaue GPS oft lange nicht.
+  navigator.geolocation.getCurrentPosition((p) => { if (!lastFix) onPosition(p); }, () => {},
+    { enableHighAccuracy: false, maximumAge: 600000, timeout: 15000 });
+}
+
+/** Erste Position: Karte beim Planen dorthin holen und eine Tour ab „Meine Position“ weiterrechnen. */
+function onFirstFix() {
+  if (mode !== "plan") return;
+  if (!plan.dest) { if (!plan.start && !mapTouched) centerOnMe(false); return; }
+  if (plan.start) return;
+  planError = null;
+  if (plan.rough) { renderPlan(); showRough(true); } else resumePlan();
+}
+
+/** Karte so auf die eigene Position setzen, dass sie mitten im freien Bereich über dem Bedienfeld liegt. */
+function centerOnMe(animate) {
+  const panel = planBoxRect(), h = map.getContainer().clientHeight;
+  map.easeTo({ center: [lastFix.lon, lastFix.lat], zoom: Math.max(13, Math.min(16, map.getZoom())),
+    padding: { top: 0, left: 0, right: 0, bottom: 0 }, offset: [0, panel ? (panel.top - h) / 2 : 0], duration: animate ? 500 : 0 });
+}
+map.on("dragstart", () => (mapTouched = true));
+map.on("zoomstart", (e) => { if (e.originalEvent) mapTouched = true; });
+$("locate").addEventListener("click", () => { if (lastFix && geoState === "ok") centerOnMe(true); else startLocation(); });
 
 // --- Ausrichtung: Norden oben oder Fahrtrichtung oben ---
 function renderOrientation() {
@@ -1649,7 +1713,7 @@ async function calculate() {
   autoFit = false;
   if (!plan.dest) { renderPlan(); return; }
   const from = plan.start || myPosition();
-  if (!from) { planError = "Eigene Position noch unbekannt. Start bitte selbst wählen."; renderPlan(); return; }
+  if (!from) { planError = "Eigene Position noch unbekannt. Sobald sie da ist, geht es weiter, oder wähle den Start selbst."; renderPlan(); return; }
   if (plan.rough) { calculating = false; planError = null; renderPlan(); showRough(fit); return; }
   prepareComparisons(from, plan.dest);
   planError = null;
@@ -2844,7 +2908,7 @@ function headHTML(has, r) {
   if (has("error")) html += `<div class="warn">⚠︎ ${esc(planError)}</div>`;
   if (has("estimate")) {
     const pts = planPoints();
-    if (pts.length < 2) html += '<div class="warn">Eigene Position noch unbekannt. Start bitte selbst wählen.</div>';
+    if (pts.length < 2) html += '<div class="warn">Eigene Position noch unbekannt. Sobald sie da ist, geht es weiter, oder wähle den Start selbst.</div>';
     else {
       const total = pts.slice(1).reduce((s, q, i) => s + distance(pts[i], q), 0), road = total * DETOUR;
       html += `<div class="stats"><div class="stat"><b>≈ ${fmtKm(road)}</b><small>geschätzt</small></div>
@@ -2879,6 +2943,8 @@ function pointsHTML(has) {
   const start = plan.start ? plan.start.name : "Meine Position";
   let html = row("start", "S", start, "start", `Start: ${start}, ändern`,
     has("swap") ? `<button data-a="swap" aria-label="Start und Ziel tauschen">${icon("swap")}</button>` : "");
+  const hint = !plan.start && started && !DEMO && locationHint(geoState);
+  if (hint) html += `<div class="geoHint"><span>${esc(hint.text)}</span>${hint.button ? `<button data-a="locate">${esc(hint.button)}</button>` : ""}</div>`;
   plan.vias.forEach((v, i) => {
     html += leg(i) + row("", i + 1, v.name, "edit", `Zwischenhalt ${i + 1}: ${v.name}, ändern`,
       `<button data-a="del" data-i="${i}" aria-label="Zwischenhalt ${esc(v.name)} löschen">${icon("x")}</button>`).replace('data-a="edit"', `data-a="edit" data-i="${i}"`);
@@ -2972,6 +3038,7 @@ $("summary").addEventListener("click", (e) => {
     case "edit": openSearch("edit", i); break;
     case "del": removeVia(i); break;
     case "swap": swapEnds(); break;
+    case "locate": startLocation(); break;
     case "profile": openProfileMenu(b); break;
     case "profile-set": setProfile(b.dataset.id); break;
     case "calculate": confirmCalculate(); break;
@@ -3059,6 +3126,7 @@ function setMode(m) {
   $("rideTop").hidden = m !== "ride";
   $("planBox").hidden = m !== "plan";
   $("orient").hidden = m !== "ride";
+  $("locate").hidden = m !== "plan";
   renderUndo();
   renderTrackButtons();
   drawTrackLine();
@@ -3072,6 +3140,7 @@ function setMode(m) {
     $("recenter").hidden = true;
     map.easeTo({ bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 400 });
     if (plan.route && !plan.rough) fitRoute();
+    else if (!plan.dest && !plan.start && lastFix && !mapTouched) centerOnMe(false);
   }
   renderOrientation();
   renderPlan();
@@ -3157,16 +3226,14 @@ function openMode(m) {
 }
 
 function start(m) {
+  if (!DEMO) startLocation();      // zuerst: Safari fragt nur direkt nach dem Tippen zuverlässig
   started = true;
   $("start").hidden = true;
   keepAwake();
   const changed = mode !== m;
   openMode(m);
   if (changed && m === "plan") resumePlan();
-  if (DEMO) { startDemo(); return; }
-  if (!window.isSecureContext || !("geolocation" in navigator)) { statusEl.textContent = "Standort nur über HTTPS verfügbar."; return; }
-  statusEl.textContent = "Warte auf GPS …";
-  navigator.geolocation.watchPosition(onPosition, onPositionError, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+  if (DEMO) startDemo();
 }
 $("goRide").addEventListener("click", () => start("ride"));
 $("goPlan").addEventListener("click", () => start("plan"));
