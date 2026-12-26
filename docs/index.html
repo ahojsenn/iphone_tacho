@@ -908,7 +908,10 @@ const PROFILES = [
   { id: "fastbike-lowtraffic", name: "Schnell & autoarm", short: "Autoarm", color: "#0f9e86" },
   { id: "safety", name: "Ruhig & sicher", short: "Ruhig", color: "#d63384" },
   { id: "gravel", name: "Gravel", color: "#9a5b1f" },
+  // Zu Fuß: Wanderprofil von BRouter, Zeiten in Gehtempo. Nicht Teil von „Alle Profile berechnen“.
+  { id: "hiking-mountain", name: "Hiking", color: "#3f7d20", foot: true },
 ];
+const BIKE_PROFILES = PROFILES.filter((p) => !p.foot);
 const profileOf = (id) => PROFILES.find((p) => p.id === id) || PROFILES[0];
 const profileName = (id) => profileOf(id).name;
 
@@ -978,12 +981,18 @@ const isUnroutable = (e) => /Keine Route|außerhalb/.test(e.message);
 // --- Leitweg für lange Strecken: openrouteservice (eigener, kostenloser Schlüssel nötig) ---
 let orsKey = store.get("tacho.orsKey", "");
 
+/** Passendes Profil bei openrouteservice für den Leitweg. */
+function guideProfile(profile) {
+  if (/hiking/.test(profile)) return "foot-hiking";
+  return /fastbike/.test(profile) ? "cycling-road" : profile === "gravel" ? "cycling-mountain" : "cycling-regular";
+}
+
 /**
  * Weg über Land von Start nach Ziel (Fähren gemieden), nur als Vorlage für die Zwischenpunkte.
  * Liefert ein routenähnliches Objekt { points: [{lat, lon, dist}] }.
  */
 async function orsGuide(from, to, profile) {
-  const ors = /fastbike/.test(profile) ? "cycling-road" : profile === "gravel" ? "cycling-mountain" : "cycling-regular";
+  const ors = guideProfile(profile);
   let res;
   try {
     res = await fetch(`https://api.heigit.org/openrouteservice/v2/directions/${ors}/geojson`, {
@@ -1667,7 +1676,7 @@ async function compareAll() {
   prepareComparisons(from, plan.dest);
   const token = ++compToken;
   comparing = true; compareErrors = {}; renderPlan();
-  for (const p of PROFILES) {
+  for (const p of BIKE_PROFILES) {
     while (calculating) await new Promise((r) => setTimeout(r, 300));
     if (token !== compToken) return;
     if (comparisons[p.id]) continue;
@@ -2695,8 +2704,10 @@ function panelParts(stage, q) {
 
 const ICONS = {
   arrow: "M3 11h15M12 5l6 6-6 6", swap: "M7 18V4M3 8l4-4 4 4M15 4v14M11 14l4 4 4-4", x: "M5 5l12 12M17 5L5 17", plus: "M11 4v14M4 11h14",
+  walk: "M12 5a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 1 0 0 3.4M11.500 8L9.500 13.500L13 16L13.500 20.500M9.500 13.500L8.500 17L5.500 20.500M7 12.500L8 9.500L11.500 8L13.500 11L16.500 12",
   pen: "M4 18l1-4L15 4l3 3L8 17z", bike: "M9 15a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M20 15a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M5.5 15l4-8h5l2 8M9.5 7l3 8h-7",
 };
+const profileIcon = () => (profileOf(plan.profile).foot ? "walk" : "bike");
 const icon = (n) => `<svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
 
 let stage = 1, lastSituation = null;
@@ -2750,7 +2761,7 @@ function headHTML(has, r) {
   const from = plan.start ? plan.start.name : "Meine Position";
   let html = has("title") ? `<div class="title"><span>${esc(from)}</span>${icon("arrow")}<span>${esc(plan.dest.name)}</span>`
       + (has("roughTag") ? '<b class="tag">Grobplanung</b>' : "")
-      + (has("profileTag") ? `<b class="tag">${icon("bike")}${esc(profileOf(plan.profile).short || profileName(plan.profile))}</b>` : "") + "</div>"
+      + (has("profileTag") ? `<b class="tag">${icon(profileIcon())}${esc(profileOf(plan.profile).short || profileName(plan.profile))}</b>` : "") + "</div>"
     : '<div class="title"><b>Wohin soll es gehen?</b></div>';
   if (has("busy")) html += `<div class="busy"><i class="spin"></i><span>${esc(busyText())}</span><button id="cancelCalc">Abbrechen</button></div>`;
   if (has("error")) html += `<div class="warn">⚠︎ ${esc(planError)}</div>`;
@@ -2769,7 +2780,7 @@ function headHTML(has, r) {
     const lvl = TRAFFIC[trafficLevel(routeCars(r))];
     html += `<div class="stats"><div class="stat"><b>${fmtKm(routeLength(r))}</b><small>Strecke</small></div>
       <div class="stat"><b>↑ ${Math.round(routeAscent(r))} m</b><small>bergauf</small></div>
-      <div class="stat"><b>${tourTime(r.duration)}</b><small>Fahrzeit</small></div>`
+      <div class="stat"><b>${tourTime(r.duration)}</b><small>${profileOf(r.profile).foot ? "Gehzeit" : "Fahrzeit"}</small></div>`
       + (has("trafficDot") ? `<div class="stat dot" role="img" aria-label="Verkehr: ${lvl.name}"><b><i style="background:${lvl.color}"></i></b><small>Verkehr</small></div>` : "")
       + (has("trafficWord") ? `<span class="lvl">${lvl.name}<i style="background:${lvl.color}"></i></span>` : "")
       + "</div>";
@@ -2809,7 +2820,7 @@ function compareHTML() {
           + (lvl ? `<i class="dotc" role="img" aria-label="${lvl.name}" style="background:${lvl.color}"></i>` : "")
         : `<span class="${compareErrors[p.id] ? "warn" : ""}">${compareErrors[p.id] ? esc(shortError(compareErrors[p.id])) : "–"}</span>`) + "</button>";
   }).join("") + "</div>"
-    + (PROFILES.every((p) => comparisons[p.id]) ? "" : `<div class="planRow"><button data-a="compare"${comparing ? " disabled" : ""}><span>${comparing ? "Vergleich läuft …" : "Alle Profile berechnen"}</span></button></div>`);
+    + (BIKE_PROFILES.every((p) => comparisons[p.id]) ? "" : `<div class="planRow"><button data-a="compare"${comparing ? " disabled" : ""}><span>${comparing ? "Vergleich läuft …" : "Alle Radprofile berechnen"}</span></button></div>`);
 }
 
 function stagesHTML(r) {
@@ -2827,7 +2838,7 @@ function bodyHTML(has, r) {
   if (has("points")) html += pointsHTML(has);
   if (has("profile")) {
     html += '<div class="planRow">' + (has("addVia") ? `<button data-a="via">${icon("plus")}<span>Zwischenhalt</span></button>` : "")
-      + `<button data-a="profile" aria-label="Profil: ${esc(profileName(plan.profile))}, ändern">${icon("bike")}<span>${esc(profileName(plan.profile))}</span></button></div>`;
+      + `<button data-a="profile" aria-label="Profil: ${esc(profileName(plan.profile))}, ändern">${icon(profileIcon())}<span>${esc(profileName(plan.profile))}</span></button></div>`;
   }
   if (has("calculate")) html += (plan.rough ? '<div class="small2">Setz zuerst Zwischenhalte: auf die Karte tippen oder den Ort suchen.</div>' : "") + '<button class="go" data-a="calculate">Route berechnen</button>';
   if (has("retry")) html += '<button class="go" data-a="retry">Erneut versuchen</button>';

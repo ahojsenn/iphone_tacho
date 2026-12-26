@@ -1,7 +1,7 @@
 // Lange Touren (A-008).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { tourTime, legCount, askBeforeCalculating, cancelAction, panelParts } from "../../build/web-logic.mjs";
+import { tourTime, legCount, askBeforeCalculating, cancelAction, panelParts, guideProfile } from "../../build/web-logic.mjs";
 
 test("tourTime: ab zehn Stunden nur volle Stunden", () => {
   assert.equal(tourTime(45 * 60), "45 min");
@@ -36,4 +36,11 @@ test("Bedienfeld: Grobplanung ist in jeder Stufe benannt, das Profil steht in de
     assert.ok(panelParts(stage, q("rough")).includes("roughTag"));
     assert.equal(panelParts(stage, q("done")).includes("profileTag"), stage === 0);
   }
+});
+
+test("guideProfile: Leitweg passend zum Profil, zu Fuß auf Wanderwegen (A-012)", () => {
+  assert.equal(guideProfile("hiking-mountain"), "foot-hiking");
+  assert.equal(guideProfile("fastbike-lowtraffic"), "cycling-road");
+  assert.equal(guideProfile("gravel"), "cycling-mountain");
+  assert.equal(guideProfile("trekking"), "cycling-regular");
 });
