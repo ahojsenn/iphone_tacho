@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-26
 
+- Web-App: Ziel, Start und Zwischenhalte durch Tippen auf die Karte wählen
+  ([A-016](anforderungen/A-016-ziel-auf-der-karte.md)).
 - Web-App: Beim Planen startet die Karte an der eigenen Position; fehlt der Standort, steht dort warum
   ([A-015](anforderungen/A-015-standort-beim-planen.md)).
 - Web-App: Verglichene Routen deutlicher, nebeneinander versetzt und mit Namen auf der Karte

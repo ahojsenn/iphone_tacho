@@ -95,3 +95,8 @@ test("freeAreas: über dem Bedienfeld, bei breitem Bildschirm auch daneben", () 
   // Ohne Bedienfeld und Menü: nur die Quellenangabe bleibt frei.
   assert.equal(freeAreas({ w: 390, h: 760, lowest: 748 }, null, null)[0].bottom, 28);
 });
+
+test("panelParts: beim Wählen auf der Karte nur der Hinweis, in jeder Stufe (A-016)", () => {
+  for (const stage of [SMALL, MEDIUM, LARGE])
+    for (const situation of ["empty", "done", "rough"]) assert.deepEqual(panelParts(stage, q(situation, { picking: true })), ["pick"]);
+});

@@ -97,6 +97,7 @@
   .pt .name.placeholder span:last-child { opacity:.7; }
   .geoHint { margin:0 0 6px 14px; padding-left:21px; border-left:2px dashed rgba(255,255,255,.35); font-size:13px; line-height:1.4; color:#ffcf9f; }
   .geoHint button { display:block; border:0; border-radius:12px; padding:0 14px; margin-top:6px; background:rgba(255,255,255,.12); font-size:14px; font-weight:600; }
+  .pt .onMap { padding:0 12px; gap:7px; border-radius:12px; background:rgba(255,255,255,.12); font-size:14px; font-weight:600; }
   .planRow { display:flex; gap:8px; margin-top:8px; }
   .planRow button, .seg button { border:0; border-radius:12px; background:rgba(255,255,255,.12); font-size:15px; font-weight:600; }
   .planRow button { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; gap:8px; padding:0 10px; }
@@ -466,13 +467,15 @@ map.on("load", () => {
   showRough();
   // Grobplanung: Tipp auf die Karte setzt einen Zwischenhalt.
   map.on("click", (e) => {
+    if (picking && !afterPress()) { pickAt(e.lngLat); return; }
+    if (justPicked()) return;
     if (mode !== "plan" || !plan.rough || !plan.dest || !$("menu").hidden || afterPress()) return;
     if (map.queryRenderedFeatures(e.point, { layers: ["alts-hit"] }).length) return;
     addVia({ lat: e.lngLat.lat, lon: e.lngLat.lng });
   });
   // Tipp auf eine verglichene Route wählt deren Profil.
   map.on("click", "alts-hit", (e) => {
-    if (mode !== "plan" || !e.features.length) return;
+    if (mode !== "plan" || !e.features.length || justPicked()) return;
     plan.profile = e.features[0].properties.profile;
     savePlan();
     calculate();
@@ -492,7 +495,7 @@ map.on("load", () => {
     if (d !== null) { mouseProbe = true; showHover(d); } else if (mouseProbe) { mouseProbe = false; hideHover(); }
   });
   map.on("click", (e) => {
-    if (afterPress() || map.queryRenderedFeatures(e.point, { layers: ["alts-hit"] }).length) return;
+    if (afterPress() || justPicked() || map.queryRenderedFeatures(e.point, { layers: ["alts-hit"] }).length) return;
     const d = routeDistAt(e, 24);
     if (d !== null) showHover(d); else if (mode === "plan" && !plan.rough) hideHover();
   });
@@ -1615,18 +1618,20 @@ async function patchRoute(old, change) {
 }
 
 /** Ortsname zu einem Zwischenhalt (Photon, umgekehrte Suche). */
-async function placeName(lat, lon) {
+/** Name einer Stelle: der Ort, mit `detail` genauer die Straße oder der Weg (wichtig bei kurzen Strecken). */
+async function placeName(lat, lon, detail) {
   try {
     const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&lang=de&limit=1`);
     const f = (await res.json()).features[0];
     if (!f) return null;
     const q = f.properties;
+    if (detail && (q.name || q.street)) return q.name || q.street;
     return q.city || q.town || q.village || q.name || q.county || null;
   } catch { return null; }
 }
 
-async function nameVia(via) {
-  const name = await placeName(via.lat, via.lon);
+async function nameVia(via, detail) {
+  const name = await placeName(via.lat, via.lon, detail);
   if (!name) return;
   via.name = name;
   savePlan(); renderPlan(); showMarkers();
@@ -2117,6 +2122,7 @@ map.on("contextmenu", (e) => {
 });
 
 function longPress(ll, at) {
+  if (picking) { pickAt(ll); return; }
   if (longPressAction(!!plan.dest) === "via") addVia({ lat: ll.lat, lon: ll.lng });
   else pointMenu(ll, at);
 }
@@ -2125,8 +2131,8 @@ function pointMenu(ll, at) {
   const wp = { name: `Punkt ${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`, lat: ll.lat, lon: ll.lng };
   openMenu({ x: at.x, y: at.y }, [
     { title: "Punkt setzen" },
-    { label: "Als Start", action: () => setWaypoint("start", wp) },
-    { label: "Als Ziel", action: () => setWaypoint("dest", wp) },
+    { label: "Als Start", action: () => { setWaypoint("start", wp); nameVia(wp, true); } },
+    { label: "Als Ziel", action: () => { setWaypoint("dest", wp); nameVia(wp, true); } },
   ]);
 }
 
@@ -2294,6 +2300,28 @@ async function search(q) {
   }
 }
 
+// --- Punkt auf der Karte wählen, statt ihn zu suchen ---
+let picking = null, pickedAt = 0;      // { role, at } solange auf einen Tipp gewartet wird
+const PICK_NAMES = { start: "Start", dest: "Ziel", via: "Zwischenhalt", edit: "Zwischenhalt" };
+const justPicked = () => !!picking || Date.now() - pickedAt < 400;
+
+function startPick(role, at = null) {
+  closeSearch();
+  picking = { role, at };
+  renderPlan();
+}
+
+function cancelPick() { picking = null; renderPlan(); }
+
+/** Angetippte Stelle übernehmen; der Name (Straße oder Ort) kommt nach. */
+function pickAt(ll) {
+  const { role, at } = picking, wp = { name: "Punkt auf der Karte", lat: ll.lat, lon: ll.lng };
+  picking = null; pickedAt = Date.now();
+  if (role === "via") addVia({ lat: wp.lat, lon: wp.lon }, at);
+  else if (role === "edit") { replaceVia(at, wp); nameVia(plan.vias[at]); }
+  else { setWaypoint(role, wp); nameVia(wp, true); }
+}
+
 function renderResults(results, message) {
   const ul = $("searchList");
   ul.innerHTML = "";
@@ -2303,6 +2331,8 @@ function renderResults(results, message) {
     b.addEventListener("click", action);
     li.appendChild(b); ul.appendChild(li);
   };
+  const role = searchRole, at = searchViaAt;
+  add("🗺 Auf der Karte wählen", "", () => startPick(role, at));
   if (searchRole === "start") add("📍 Meine Position", "", () => { closeSearch(); setWaypoint("start", null); });
   results.forEach((r) => add(r.name, r.sub, () => {
     closeSearch();
@@ -2814,9 +2844,10 @@ function maxPanelHeight(screenHeight, gapBelow) {
 
 /**
  * Sichtbare Teile des Bedienfelds. `q`: { situation, hasDest, imported, vias, far } (`imported`: Route aus GPX,
- * `split`: geteilte Ansicht, `vias`: Zahl der Zwischenhalte, `far`: Start und Ziel über 75 km auseinander).
+ * `picking`: Punkt wird auf der Karte gewählt, `split`: geteilte Ansicht, `vias`: Zahl der Zwischenhalte, `far`: Start und Ziel über 75 km auseinander).
  */
 function panelParts(stage, q) {
+  if (q.picking) return ["pick"];      // wartet auf einen Tipp auf die Karte
   if (q.split && q.situation === "done") return ["probe", "elevation"];      // geteilte Ansicht
   const done = q.situation === "done", parts = [q.hasDest ? "title" : "question"];
   if (q.situation === "rough") parts.push("roughTag");
@@ -2845,6 +2876,7 @@ function panelParts(stage, q) {
 
 const ICONS = {
   arrow: "M3 11h15M12 5l6 6-6 6", swap: "M7 18V4M3 8l4-4 4 4M15 4v14M11 14l4 4 4-4", x: "M5 5l12 12M17 5L5 17", plus: "M11 4v14M4 11h14",
+  map: "M2 5l6-2.500l6 2.500l6-2.500v14.500l-6 2.500l-6-2.500l-6 2.500zM8 2.500v14.500M14 5v14.500",
   walk: "M12 5a1.7 1.7 0 1 0 0-3.4a1.7 1.7 0 1 0 0 3.4M11.500 8L9.500 13.500L13 16L13.500 20.500M9.500 13.500L8.500 17L5.500 20.500M7 12.500L8 9.500L11.500 8L13.500 11L16.500 12",
   pen: "M4 18l1-4L15 4l3 3L8 17z", bike: "M9 15a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M20 15a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M5.5 15l4-8h5l2 8M9.5 7l3 8h-7",
 };
@@ -2898,6 +2930,8 @@ function busyText() {
 }
 
 function headHTML(has, r) {
+  if (has("pick")) return `<div class="title"><b>${PICK_NAMES[picking.role]}: auf die Karte tippen</b></div>
+    <div class="busy"><span>Verschieben und Zoomen geht wie gewohnt.</span><button id="pickCancel">Abbrechen</button></div>`;
   if (!has("title") && !has("question")) return "";
   const from = plan.start ? plan.start.name : "Meine Position";
   let html = has("title") ? `<div class="title"><span>${esc(from)}</span>${icon("arrow")}<span>${esc(plan.dest.name)}</span>`
@@ -2950,7 +2984,8 @@ function pointsHTML(has) {
       `<button data-a="del" data-i="${i}" aria-label="Zwischenhalt ${esc(v.name)} löschen">${icon("x")}</button>`).replace('data-a="edit"', `data-a="edit" data-i="${i}"`);
   });
   if (plan.dest) html += leg(last);
-  return html + row("dest", "Z", plan.dest ? plan.dest.name : "", "dest", plan.dest ? `Ziel: ${plan.dest.name}, ändern` : "Ziel suchen", "");
+  return html + row("dest", "Z", plan.dest ? plan.dest.name : "", "dest", plan.dest ? `Ziel: ${plan.dest.name}, ändern` : "Ziel suchen",
+    plan.dest ? "" : `<button class="onMap" data-a="pick">${icon("map")}<span>Karte</span></button>`);
 }
 
 /** Alle Profile mit ihren Werten; Antippen wählt das Profil (und berechnet es, falls nötig). */
@@ -3012,7 +3047,7 @@ function renderPlan() {
   if (key !== lastSituation) { stage = stageFor(stage, situation); lastSituation = key; split = false; profileWin = null; }
   if (mode !== "plan") return;
   document.body.classList.toggle("tightMap", stage === 2 && !split);      // wenig Karte: keine Namensschilder
-  const parts = panelParts(stage, { situation, split, hasDest: !!plan.dest, imported: !!(r && r.imported), vias: plan.vias.length,
+  const parts = panelParts(stage, { situation, picking: !!picking, split, hasDest: !!plan.dest, imported: !!(r && r.imported), vias: plan.vias.length,
     far: pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000 });
   const has = (x) => parts.includes(x);
   $("planGrip").setAttribute("aria-label", ["Bedienfeld vergrößern", "Alle Details zeigen", "Bedienfeld verkleinern"][split ? 1 : stage]);
@@ -3037,6 +3072,7 @@ $("summary").addEventListener("click", (e) => {
     case "via": openSearch("via", i); break;
     case "edit": openSearch("edit", i); break;
     case "del": removeVia(i); break;
+    case "pick": startPick("dest"); break;
     case "swap": swapEnds(); break;
     case "locate": startLocation(); break;
     case "profile": openProfileMenu(b); break;
@@ -3058,7 +3094,7 @@ let panelMoved = false;    // gerade gezogen: der folgende Klick zählt nicht
 for (const el of [$("planGrip"), $("planHead")]) {
   el.addEventListener("pointerdown", (e) => {
     panelMoved = false;
-    if (e.target.closest("#cancelCalc")) return;
+    if (e.target.closest("button:not(#planGrip)")) return;
     panelDrag = { y: e.clientY, height: $("planBox").offsetHeight };
     el.setPointerCapture(e.pointerId);
   });
@@ -3080,9 +3116,10 @@ for (const el of [$("planGrip"), $("planHead")]) {
   });
   el.addEventListener("pointercancel", () => { panelDrag = null; sizePlanBox(); });
 }
-$("planGrip").addEventListener("click", () => { if (!panelMoved) setStage(split ? 2 : (stage + 1) % 3); panelMoved = false; });
+$("planGrip").addEventListener("click", () => { if (picking) { cancelPick(); return; } if (!panelMoved) setStage(split ? 2 : (stage + 1) % 3); panelMoved = false; });
 $("planHead").addEventListener("click", (e) => {
   if (e.target.closest("#cancelCalc")) { cancelCalculation(); return; }
+  if (e.target.closest("#pickCancel")) { cancelPick(); return; }
   if (!panelMoved && stage === 0) setStage(1);
   panelMoved = false;
 });
@@ -3121,6 +3158,7 @@ function renderRideInfo() {
 // =====================================================================
 function setMode(m) {
   hideHover();
+  picking = null;
   mode = m;
   store.set("tacho.mode", m);
   $("rideTop").hidden = m !== "ride";
