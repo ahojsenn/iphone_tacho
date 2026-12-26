@@ -1527,6 +1527,36 @@ function tourName(p, sep) {
   return p.round ? `Rundtour ab ${from}` : `${from} ${sep} ${p.dest.name}`;
 }
 
+/**
+ * Wendepunkte so umordnen, dass sich die geraden Verbindungen der Runde nicht kreuzen; null, wenn sich nichts kreuzt.
+ * Je Kreuzung läuft nur das Stück dazwischen andersherum. Das verkürzt die Runde jedes Mal, also endet es.
+ */
+function untangle(start, vias) {
+  const k = Math.cos(start.lat * Math.PI / 180), loop = [start, ...vias], n = loop.length;
+  const side = (a, b, c) => Math.sign((b.lon - a.lon) * k * (c.lat - a.lat) - (b.lat - a.lat) * (c.lon - a.lon) * k);
+  const cross = (a, b, c, d) => side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+  let changed = false, again = true;
+  while (again) {
+    again = false;
+    for (let i = 0; i < n - 2 && !again; i++) {
+      for (let j = i + 2; j < n && !again; j++) {
+        if (!cross(loop[i], loop[i + 1], loop[j], loop[(j + 1) % n])) continue;
+        loop.splice(i + 1, j - i, ...loop.slice(i + 1, j + 1).reverse());
+        changed = again = true;
+      }
+    }
+  }
+  return changed ? loop.slice(1) : null;
+}
+
+function untangleRound() {
+  const vias = untangle(plan.start, plan.vias);
+  if (!vias) return;
+  rememberPlan();
+  plan.vias = vias;
+  viasChanged({ type: "order" });
+}
+
 /** Rundtour beginnen. Ein schon gewähltes Ziel wird zum letzten Wendepunkt. */
 function startRound() {
   const me = myPosition(), from = plan.start || me;
@@ -1612,7 +1642,7 @@ function viasChanged(change) {
   const old = plan.route;
   if (plan.round) {
     // Der Rückweg meidet den Hinweg: Jede Änderung wirkt auf alle folgenden Abschnitte, also ganz neu berechnen.
-    autoFit = plan.vias.length === 1 && !!change && change.type === "add";
+    autoFit = !!change && (change.type === "order" || (change.type === "add" && plan.vias.length === 1));
     if (tooFarRound()) plan.rough = true;
     showMarkers();
     if (needsTurn() || !plan.rough) { plan.route = null; savePlan(); showRough(); calculate(); return; }
@@ -2996,6 +3026,7 @@ function panelParts(stage, q) {
     parts.push("profile");
     if (q.situation === "rough" || q.situation === "open") parts.push("calculate");
     if (q.situation === "error") parts.push("retry");
+    if (q.crossing && (done || q.situation === "rough")) parts.push("untangle");
     if (done && (q.vias > 0 || q.far)) parts.push("toRough");
   }
   if (stage === 2) {
@@ -3151,6 +3182,7 @@ function stagesHTML(r) {
 
 function bodyHTML(has, r) {
   let html = "";
+  if (has("untangle")) html += `<div class="planRow"><button data-a="untangle">${icon("round")}<span>Ohne Kreuzung sortieren</span></button></div>`;
   if (has("points")) html += pointsHTML(has);
   if (has("profile")) {
     html += '<div class="planRow">' + (has("addVia") ? `<button data-a="via">${icon("plus")}<span>${viaWord()}</span></button>` : "")
@@ -3186,7 +3218,7 @@ function renderPlan() {
   if (key !== lastSituation) { stage = stageFor(stage, situation); lastSituation = key; split = false; profileWin = null; }
   if (mode !== "plan") return;
   document.body.classList.toggle("tightMap", stage === 2 && !split);      // wenig Karte: keine Namensschilder
-  const parts = panelParts(stage, { situation, picking: !!picking, split, hasDest: !!plan.dest, imported: !!(r && r.imported), vias: plan.vias.length,
+  const parts = panelParts(stage, { situation, picking: !!picking, split, hasDest: !!plan.dest, crossing: plan.round && !!untangle(plan.start, plan.vias), imported: !!(r && r.imported), vias: plan.vias.length,
     far: pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000 });
   const has = (x) => parts.includes(x);
   $("planGrip").setAttribute("aria-label", ["Bedienfeld vergrößern", "Alle Details zeigen", "Bedienfeld verkleinern"][split ? 1 : stage]);
@@ -3214,6 +3246,7 @@ $("summary").addEventListener("click", (e) => {
     case "pick": startPick("dest"); break;
     case "round": startRound(); break;
     case "unround": endRound(); break;
+    case "untangle": untangleRound(); break;
     case "swap": swapEnds(); break;
     case "locate": startLocation(); break;
     case "profile": openProfileMenu(b); break;

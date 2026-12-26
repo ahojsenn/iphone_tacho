@@ -5,6 +5,8 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-26
 
+- Web-App: Rundtour ohne Kreuzung sortieren
+  ([A-018](anforderungen/A-018-rundtour-ohne-kreuzung.md)).
 - Web-App: Rundtour mit Wendepunkten, zurück möglichst auf anderem Weg
   ([A-017](anforderungen/A-017-rundtour.md)).
 - Web-App: Ziel, Start und Zwischenhalte durch Tippen auf die Karte wählen

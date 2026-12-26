@@ -107,3 +107,9 @@ test("panelParts: Rundtour ohne Wendepunkt erklärt den nächsten Schritt (A-017
   assert.deepEqual(panelParts(MEDIUM, q("turn")), ["title", "turnHint", "points", "addVia", "profile"]);
   assert.equal(stageFor(SMALL, "turn"), MEDIUM);
 });
+
+test("panelParts: Sortieren nur bei einer Kreuzung und nicht während der Berechnung (A-018)", () => {
+  const shows = (stage, situation, crossing) => panelParts(stage, q(situation, { crossing, vias: 4 })).includes("untangle");
+  assert.ok(shows(MEDIUM, "done", true) && shows(LARGE, "done", true) && shows(MEDIUM, "rough", true));
+  assert.ok(!shows(MEDIUM, "done", false) && !shows(MEDIUM, "busy", true) && !shows(SMALL, "done", true));
+});
