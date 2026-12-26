@@ -5,6 +5,7 @@ Anforderungen und Entscheidungen. Einträge vor dem 2026-12-13 sind aus der Git-
 
 ## 2026-12-26
 
+- Web-App: Profil „Hiking“ für Fußwege, ganz unten in der Auswahl ([A-012](anforderungen/A-012-profil-hiking.md)).
 - Web-App, geteilte Ansicht mit der Maus: Die markierte Stelle bleibt nach dem Klick sichtbar.
 - Web-App, geteilte Ansicht ([A-011](anforderungen/A-011-geteilte-ansicht.md)): Höhenprofil unten, große Karte oben, die
   Karte folgt dem Finger. Teilstrecke wählen: mit dem Finger jetzt erst kurz halten, dann ziehen.
