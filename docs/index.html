@@ -217,6 +217,10 @@
   .maplibregl-marker.viaMark::before { content:""; position:absolute; inset:-13px; }
   .rleg { display:flex; align-items:center; gap:10px; margin-left:14px; padding-left:21px; border-left:2px dashed rgba(255,255,255,.35);
           font-size:13px; min-height:22px; color:#c3c7ce; font-variant-numeric:tabular-nums; }
+  .rleg .way { margin:-9px 0; min-height:44px; padding:0 14px 0 0; color:inherit; font-size:13px; font-weight:400; font-variant-numeric:tabular-nums; }
+  .rleg .way i { font-style:normal; margin-left:6px; opacity:.6; }
+  .rleg .sea { min-height:44px; margin:-9px 0 -9px auto; color:#9bd8f5; }
+  .rleg.sail { border-left:2px dotted #6cc4ee; color:#9bd8f5; }
   .rleg.long { border-left-color:var(--orange); color:#ffb26b; }
   .rleg button { margin-left:auto; border:0; background:none; color:#fff; font-size:14px; font-weight:600; }
   .swatch { width:26px; height:8px; border-radius:4px; flex:none; border:1.5px solid #fff; box-sizing:content-box; }
@@ -454,6 +458,9 @@ map.on("load", () => {
     paint: { "line-color": "#000", "line-opacity": 0, "line-width": 16, "line-offset": ["get", "lane"] } });
   map.addLayer({ id: "route-casing", type: "line", source: "route", layout: round, paint: { "line-color": "#fff", "line-width": 12 } });
   map.addLayer({ id: "route", type: "line", source: "route", layout: round, paint: { "line-color": "#7b2ff7", "line-width": 8 } });
+  // Fähren: weiß gestrichelt auf der Route.
+  map.addSource("ferry", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "ferry", type: "line", source: "ferry", paint: { "line-color": "#fff", "line-width": 5, "line-dasharray": [1.2, 1.2] } });
   map.addSource("sel", { type: "geojson", data: emptyLine });
   map.addLayer({ id: "sel-casing", type: "line", source: "sel", layout: { "line-cap": "round", "line-join": "round" },
     paint: { "line-color": "#fff", "line-width": 12 } });
@@ -1001,6 +1008,7 @@ const SURFACES = {
   gravel:  { name: "Schotter", color: "#d9a640" },
   unpaved: { name: "Unbefestigt", color: "#8c6133" },
   unknown: { name: "Unbekannt", color: "#c7c7c7" },
+  ferry:   { name: "Fähre", color: "#2b9fd6" },
 };
 const TRAFFIC = [
   { name: "autofrei", color: "#33b359" },
@@ -1018,6 +1026,7 @@ function parseTags(s) {
 
 /** Wegbeschaffenheit aus den OSM-Angaben surface, highway und tracktype. */
 function classifySurface(t) {
+  if (t.route === "ferry") return "ferry";
   const s = t.surface;
   if (["asphalt", "concrete", "concrete:plates", "concrete:lanes", "paved", "chipseal", "metal", "wood"].includes(s)) return "asphalt";
   if (["paving_stones", "sett", "cobblestone", "unhewn_cobblestone", "bricks", "grass_paver"].includes(s)) return "cobbles";
@@ -1034,6 +1043,7 @@ function classifySurface(t) {
  *  Faustformel: Kfz pro Tag ÷ 1000 ≈ Kfz pro Minute tagsüber. Zum Vergleichen, keine Zählung. */
 function carsPerMinute(t) {
   const h = t.highway || "";
+  if (t.route === "ferry") return 0;
   if (["cycleway", "footway", "path", "track", "pedestrian", "bridleway", "steps"].includes(h)) return 0;
   if (t.bicycle_road === "yes" || t.cyclestreet === "yes") return 0.3;
   const c = parseInt(t.estimated_traffic_class, 10);
@@ -1048,7 +1058,7 @@ function brouterMessage(text) {
   // Bei Andrang bricht der Server die älteste Berechnung ab, auch kurz nach ihrem Beginn. Das liegt nicht an der Strecke.
   const killed = /killed.*after (\d+) seconds/i.exec(text);
   if (killed && +killed[1] < 5) return BUSY;
-  if (text.includes("no track found")) return "Keine Route gefunden. Liegen Start und Ziel an befahrbaren Wegen?";
+  if (text.includes("no track found")) return "Keine Route gefunden. Liegen Start und Ziel an befahrbaren Wegen? Fährt dort eine Fähre, tippe in der Punkteliste auf den Abschnitt und wähle „Fähre“.";
   if (/watchdog|killed/i.test(text)) return "Die Strecke ist für den öffentlichen Routenserver zu lang (Rechenzeit über 7 s). Kürzere Teilstrecken planen oder ein anderes Profil wählen.";
   if (/retry later/i.test(text)) return BUSY;
   if (text.includes("not mapped") || text.includes("operating outside")) return "Start oder Ziel liegt außerhalb des Gebiets, das der Routenserver kennt.";
@@ -1194,7 +1204,7 @@ function joinLegs(legs, profile, cutSpikes = true) {
   const points = [], segments = [];
   let rawLength = 0, rawDuration = 0;
   legs.forEach((leg, li) => {
-    rawLength += routeLength(leg); rawDuration += leg.duration;
+    rawLength += rideLength(leg); rawDuration += leg.duration;
     let skip = 0;   // so viele Punkte am Anfang des Teilstücks fallen weg
     const allow = Array.isArray(cutSpikes) ? cutSpikes[li] : cutSpikes;
     if (li && allow) {
@@ -1224,7 +1234,7 @@ function joinLegs(legs, profile, cutSpikes = true) {
       else segments.push({ ...g, from, to });
     }
   });
-  const length = points.length ? points[points.length - 1].dist : 0;
+  const length = points.length ? rideDist({ segments }, 0, points[points.length - 1].dist) : 0;
   // Fahrzeit anteilig kürzen, wenn Stichfahrten herausgeschnitten wurden.
   const duration = rawLength ? rawDuration * length / rawLength : rawDuration;
   return { id: Date.now() + Math.random(), profile, points, segments, duration, legs: legs.length };
@@ -1301,10 +1311,11 @@ async function fetchLegOnce(pts, profile, avoid) {
 
   // Abschnitte: Jede Meldung beschreibt den Weg bis zu ihrem Endpunkt (Millionstel Grad).
   const segments = [];
+  let sailed = 0, sailTime = 0;
   const msgs = f.properties.messages || [];
   if (msgs.length > 1) {
-    const h = msgs[0], lonC = h.indexOf("Longitude"), latC = h.indexOf("Latitude"), tagC = h.indexOf("WayTags");
-    let from = 0, searchStart = 0;
+    const h = msgs[0], lonC = h.indexOf("Longitude"), latC = h.indexOf("Latitude"), tagC = h.indexOf("WayTags"), timeC = h.indexOf("Time");
+    let time = 0, from = 0, searchStart = 0;
     for (const row of msgs.slice(1)) {
       const lon = +row[lonC], lat = +row[latC];
       let end = points.length - 1;
@@ -1313,18 +1324,49 @@ async function fetchLegOnce(pts, profile, avoid) {
       }
       const to = points[end].dist, tags = parseTags(row[tagC] || "");
       const surface = classifySurface(tags), traffic = carsPerMinute(tags);
+      // Zeit auf der Fähre abziehen: Der Server rechnet sie, als würde man fahren. Sie zählt je Abschnitt ab 0 oder durchgehend.
+      const now = timeC < 0 ? NaN : +row[timeC], spent = now >= time ? now - time : now;
+      time = now;
+      if (surface === "ferry") { sailed += to - from; if (spent > 0) sailTime += spent; }
       const last = segments[segments.length - 1];
       if (last && last.surface === surface && last.traffic === traffic) last.to = to;
       else if (to > from) segments.push({ from, to, surface, traffic });
       from = to; searchStart = end;
     }
   }
-  return { id: Date.now() + Math.random(), profile, points, segments, duration: +f.properties["total-time"] || 0 };
+  const total = +f.properties["total-time"] || 0;
+  if (sailed && !(sailTime > 0 && sailTime < total)) sailTime = total * sailed / (dist || 1);
+  return { id: Date.now() + Math.random(), profile, points, segments, duration: total - sailTime };
 }
 
 const routeLength = (r) => r.points[r.points.length - 1].dist;
 const routeAscent = (r) => r.points[r.points.length - 1].ascent;
-const routeCars = (r) => { const L = routeLength(r); return L ? r.segments.reduce((s, g) => s + (g.to - g.from) * g.traffic, 0) / L : 0; };
+const isFerry = (g) => g.surface === "ferry";
+const ferriesOf = (r) => r.segments.filter(isFerry);
+/** Gefahrene oder gelaufene Meter der ganzen Route, ohne Fähren. */
+const rideLength = (r) => rideDist(r, 0, routeLength(r));
+
+/** Meter zwischen zwei Stellen der Route (Meter ab Start), ohne Fähren. */
+function rideDist(r, from, to) {
+  return r.segments.reduce((sum, g) => sum - (g.surface === "ferry" ? Math.max(0, Math.min(g.to, to) - Math.max(g.from, from)) : 0), to - from);
+}
+
+/** Umgekehrt: Stelle der Route nach `ridden` Metern ohne Fähren. Liegt dort eine Fähre: davor oder (`after`) dahinter. */
+function rideToRoute(r, ridden, after) {
+  let d = ridden;
+  for (const g of r.segments) {
+    if (g.surface !== "ferry") continue;
+    if (after ? d < g.from - 0.5 : d <= g.from + 0.5) break;
+    d += g.to - g.from;
+  }
+  return d;
+}
+
+/** Hinweis „⛴ dazu 1 Fähre, 5 km“ oder "". */
+function ferryText(count, meters) {
+  return count ? `⛴ dazu ${count} Fähre${count > 1 ? "n" : ""}, ${fmtKm(meters)}` : "";
+}
+const routeCars = (r) => { const L = rideLength(r); return L ? r.segments.reduce((s, g) => s + (g.to - g.from) * g.traffic, 0) / L : 0; };
 const segmentAt = (r, d) => r.segments.find((s) => d >= s.from && d <= s.to);
 
 /** Wie locate(), aber wo die Route mehrmals vorbeiführt (Start und Ende der Rundtour), gilt die Stelle, die am besten
@@ -1367,7 +1409,7 @@ const plan = Object.assign({ start: null, dest: null, profile: "trekking", route
   store.get(PLAN_KEY, {}));
 if (!Array.isArray(plan.vias)) plan.vias = [];
 
-// --- Tour als Link: ?s=Start&z=Ziel&v=Zwischenhalt…&p=Profil[&g=1 grob][&r=1 Rundtour][&e=Etappen-km] ---
+// --- Tour als Link: ?s=Start&z=Ziel&v=Zwischenhalt…&p=Profil[&g=1 grob][&r=1 Rundtour][&f=Nummern der Abschnitte mit Fähre][&e=Etappen-km] ---
 // Punkte als „lat,lon,Name“ (Name optional).
 function pointParam(q) { return `${q.lat.toFixed(5)},${q.lon.toFixed(5)}` + (q.name ? "," + q.name : ""); }
 function parsePoint(v) {
@@ -1387,6 +1429,8 @@ function planLink() {
   if (plan.rough) u.set("g", "1");
   if (plan.round) u.set("r", "1");
   const stops = plan.vias.flatMap((v, i) => (v.stop ? [i] : []));
+  const sails = ferryFlags().flatMap((on, i) => (on ? [i + 1] : []));
+  if (sails.length) u.set("f", sails.join(","));
   if (stops.length) u.set("h", stops.join(","));     // Zwischenhalte, die Etappenenden sind
   if (plan.stageKm) u.set("e", String(plan.stageKm));
   // Kommas und Leerzeichen lesbar lassen.
@@ -1401,6 +1445,8 @@ const linkPlan = (() => {
     start, dest, vias: u.getAll("v").map(parsePoint).map((v, i) => (v && stops.includes(i) ? { ...v, stop: true } : v)).filter(Boolean),
     profile: u.get("p") || "trekking", rough: u.get("g") === "1", round: u.get("r") === "1", stageKm: +u.get("e") || 0, route: null,
   });
+  const sails = (u.get("f") || "").split(",").map(Number);
+  [...plan.vias, plan.dest].forEach((q, i) => { if (sails.includes(i + 1)) q.ferry = true; });
   store.set(PLAN_KEY, plan);
   store.set("tacho.mode", "plan");
   history.replaceState(null, "", location.pathname + (DEMO ? "?demo" : ""));
@@ -1438,15 +1484,20 @@ function stopDistances(r) {
 /** Route in Etappen von etwa stageKm aufteilen, mit festen Enden an den dafür gesetzten Zwischenhalten. */
 function stagesOf(r, stageKm) {
   if (!r || !stageKm) return [];
-  const L = routeLength(r), stops = stopDistances(r), ends = stageEnds(L, stageKm * 1000, stops), n = ends.length, out = [];
+  // Gerechnet wird ohne Fähren; vor einer langen Fähre endet eine Etappe, dahinter beginnt die nächste.
+  const L = rideLength(r), stops = stopDistances(r).map((d) => rideDist(r, 0, d));
+  const piers = ferriesOf(r).filter((g) => g.to - g.from > LONG_FERRY).map((g) => rideDist(r, 0, g.from));
+  const fixed = [...stops, ...piers].sort((a, b) => a - b).filter((d, i, all) => !i || d - all[i - 1] > 1);
+  const ends = stageEnds(L, stageKm * 1000, fixed), n = ends.length, out = [];
+  const place = (d) => r.points.find((q) => q.dist >= d - 0.5) || r.points[r.points.length - 1];
   if (n < 2) return [];
-  let prev = r.points[0];
+  let prev = place(rideToRoute(r, 0, true));
   for (let i = 1; i <= n; i++) {
     const d = ends[i - 1];
-    const end = i === n ? r.points[r.points.length - 1] : r.points.find((q) => q.dist >= d);
-    out.push({ n: i, fixed: stops.includes(d), from: prev, to: end, km: (end.dist - prev.dist) / 1000, ascent: end.ascent - prev.ascent,
-               duration: r.duration * (end.dist - prev.dist) / L });
-    prev = end;
+    const end = place(rideToRoute(r, d, false)), len = rideDist(r, prev.dist, end.dist);
+    out.push({ n: i, fixed: stops.includes(d), from: prev, to: end, km: len / 1000, ascent: end.ascent - prev.ascent,
+               duration: r.duration * len / (L || 1) });
+    prev = place(rideToRoute(r, d, true));
   }
   return out;
 }
@@ -1487,7 +1538,7 @@ let planHistory = [];
 
 /** Kopie der Tour. Punkte werden kopiert (sie ändern sich beim Ziehen), Routen nur verwiesen (sie ändern sich nie). */
 function copyPlan(p) {
-  const point = (q) => (q ? { name: q.name, lat: q.lat, lon: q.lon, ...(q.stop ? { stop: true } : {}) } : null);
+  const point = (q) => (q ? { name: q.name, lat: q.lat, lon: q.lon, ...(q.stop ? { stop: true } : {}), ...(q.ferry ? { ferry: true } : {}) } : null);
   return { start: point(p.start), dest: point(p.dest), vias: p.vias.map(point), profile: p.profile, stageKm: p.stageKm,
            rough: p.rough, round: !!p.round, route: p.route };
 }
@@ -1578,6 +1629,7 @@ function startRound() {
   rememberPlan();
   roundPending = false;
   if (plan.dest) plan.vias.push(plan.dest);
+  plan.dest = null;
   plan.round = true;
   setRoundStart(from, !plan.start);
 }
@@ -1585,7 +1637,10 @@ function startRound() {
 /** Start (und damit das Ende) der Rundtour setzen; die eigene Position wird festgehalten und bekommt einen Namen. */
 function setRoundStart(p, mine) {
   plan.start = mine ? { name: p.name, lat: p.lat, lon: p.lon } : p;      // p selbst: sein Name kommt oft erst nach
+  const sails = !!(plan.dest && plan.dest.ferry);      // Rückweg mit der Fähre bleibt
   plan.dest = { ...plan.start };
+  setFerryFlags([...plan.vias.map((v) => v.ferry), sails]);
+  delete plan.start.ferry;
   plan.route = null; planError = null;
   if (mine) nameVia(plan.start, true);
   if (needsTurn()) plan.rough = false;
@@ -1627,6 +1682,103 @@ function avoidCircles(parts, from, to) {
   return out;
 }
 
+// --- Fähre statt Weg: `ferry` an einem Punkt heißt, dass der Abschnitt dorthin eine Überfahrt ist ---
+const LONG_FERRY = 20000;      // längere Fähren trennen Etappen
+const ferryFlags = () => [...plan.vias, plan.dest].map((q) => !!(q && q.ferry));
+const hasFerry = () => ferryFlags().includes(true);
+function setFerryFlags(flags) {
+  [...plan.vias, plan.dest].forEach((q, i) => { if (!q) return; if (flags[i]) q.ferry = true; else delete q.ferry; });
+}
+
+function setFerry(i, on) {
+  rememberPlan();
+  const flags = ferryFlags(); flags[i] = on;
+  setFerryFlags(flags);
+  plan.route = null; savePlan(); showRough(); calculate();
+}
+
+function openLegMenu(anchor, i) {
+  const pts = planPoints(), on = ferryFlags()[i];
+  openMenu(anchor, [
+    { title: `${pts[i].name} → ${pts[i + 1].name}` },
+    { label: profileOf(plan.profile).foot ? "🚶 Weg" : "🚲 Weg", sub: "Route über Wege, kurze Fähren möglich", checked: !on, action: () => { if (on) setFerry(i, false); } },
+    { label: "⛴ Fähre", sub: "Gerade Linie, zählt nicht als Strecke", checked: on, action: () => { if (!on) setFerry(i, true); } },
+    { label: `➕ ${viaWord()} einfügen`, action: () => openSearch("via", i) },
+  ]);
+}
+
+// --- Liegt Meer zwischen zwei Punkten? Grobe Landkarte (Natural Earth, gemeinfrei), erst bei Bedarf geladen ---
+const LAND_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/land-50m.json";
+const SEA_LEG = 15000;      // kürzere Abschnitte nicht prüfen, dafür ist die Karte zu grob
+let land = null, landTried = 0;
+const seaLegs = new Map();
+
+/** Landkarte (TopoJSON) in Ringe mit Grenzen auflösen: { box: [w, s, o, n], pts: [[lon, lat], …] }. */
+function decodeLand(topo) {
+  const { scale, translate } = topo.transform;
+  const arcs = topo.arcs.map((arc) => {
+    let x = 0, y = 0;
+    return arc.map((p) => [(x += p[0]) * scale[0] + translate[0], (y += p[1]) * scale[1] + translate[1]]);
+  });
+  const shapes = topo.objects.land.geometries.flatMap((g) => (g.type === "Polygon" ? [g.arcs] : g.arcs));
+  return shapes.flat().map((ids) => {
+    const pts = ids.flatMap((id) => (id < 0 ? arcs[~id].slice().reverse() : arcs[id]));
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of pts) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
+    return { box, pts };
+  });
+}
+
+function isLand(rings, lat, lon) {
+  let inside = false;
+  for (const { box, pts } of rings) {
+    if (lon < box[0] || lat < box[1] || lon > box[2] || lat > box[3]) continue;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[j];
+      if ((y1 > lat) !== (y2 > lat) && lon < (x2 - x1) * (lat - y1) / (y2 - y1) + x1) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** Führt die gerade Linie von `a` nach `b` überwiegend und am Stück über Meer? */
+function overSea(rings, a, b) {
+  const L = distance(a, b), n = Math.min(200, Math.ceil(L / 1000));
+  let sea = 0, run = 0, longest = 0;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    if (isLand(rings, a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t)) { run = 0; continue; }
+    sea++; run++; longest = Math.max(longest, run);
+  }
+  return longest * L / n >= 10000 && sea / (n + 1) >= 0.4;
+}
+
+async function loadLand() {
+  if (Date.now() - landTried < 60000) return;
+  landTried = Date.now();
+  try { land = decodeLand(await (await fetch(LAND_URL)).json()); if (mode === "plan" && !drag) renderPlan(); }
+  catch (e) { console.warn("Landkarte nicht geladen:", e.message); }
+}
+
+/** Abschnitt, für den die App eine Fähre vorschlägt. */
+function seaLeg(a, b) {
+  if (distance(a, b) < SEA_LEG) return false;
+  if (!land) { loadLand(); return false; }
+  const key = [a.lat, a.lon, b.lat, b.lon].map((v) => v.toFixed(3)).join();
+  if (!seaLegs.has(key)) seaLegs.set(key, overSea(land, a, b));
+  return seaLegs.get(key);
+}
+
+/** Überfahrt als gerade Linie von `a` nach `b`. */
+function ferryLeg(a, b, profile) {
+  const L = distance(a, b), n = Math.max(1, Math.ceil(L / Math.max(1000, L / 300))), ele = a.ele ?? b.ele ?? null, points = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, h = a.ele != null && b.ele != null ? a.ele + (b.ele - a.ele) * t : ele;
+    points.push({ lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t, ele: h, dist: L * t, ascent: 0 });
+  }
+  return { id: `f${a.lat},${a.lon},${b.lat},${b.lon}`, profile, points, segments: [{ from: 0, to: L, surface: "ferry", traffic: 0 }], duration: 0 };
+}
+
 /** Zwischenhalt einfügen; `at` = Position in plan.vias (sonst passend eingereiht). */
 function addVia(p, at) {
   rememberPlan();
@@ -1641,7 +1793,7 @@ function addVia(p, at) {
 function replaceVia(i, p) {
   rememberPlan();
   const old = plan.vias[i];
-  plan.vias[i] = { name: p.name, lat: p.lat, lon: p.lon, ...(old.stop ? { stop: true } : {}) };
+  plan.vias[i] = { name: p.name, lat: p.lat, lon: p.lon, ...(old.stop ? { stop: true } : {}), ...(old.ferry ? { ferry: true } : {}) };
   viasChanged({ type: "move", index: i, old });
 }
 
@@ -1662,6 +1814,7 @@ function viasChanged(change) {
     if (needsTurn() || !plan.rough) { plan.route = null; savePlan(); showRough(); calculate(); return; }
   }
   if (plan.rough) { plan.route = null; savePlan(); renderPlan(); showRoute(); showRough(); showMarkers(); uncoverPoints(); return; }
+  if (hasFerry()) { plan.route = null; savePlan(); calculate(); return; }      // fertige Abschnitte kommen aus dem Speicher
   // Mit bestehender Route nur das Stück um den Zwischenhalt neu berechnen.
   if (change && old && old.profile === plan.profile && !calculating) { savePlan(); patchRoute(old, change); return; }
   plan.route = null;
@@ -1686,8 +1839,7 @@ function sliceRoute(r, i0, i1) {
   const points = r.points.slice(i0, i1 + 1).map((q) => ({ ...q, dist: q.dist - d0, ascent: q.ascent - a0 }));
   const segments = r.segments.filter((g) => g.to > d0 && g.from < d1)
     .map((g) => ({ ...g, from: Math.max(g.from, d0) - d0, to: Math.min(g.to, d1) - d0 }));
-  const L = routeLength(r) || 1;
-  return { profile: r.profile, points, segments, duration: r.duration * (d1 - d0) / L };
+  return { profile: r.profile, points, segments, duration: r.duration * rideDist(r, d0, d1) / (rideLength(r) || 1) };
 }
 
 /**
@@ -1803,7 +1955,12 @@ const ASK_KM = 200;     // längere Abschnitte ohne Zwischenhalt: vor dem Berech
 
 /** „Route berechnen“: bei sehr langen Abschnitten erst nachfragen, denn das sind viele Anfragen nacheinander. */
 function confirmCalculate() {
-  const pts = planPoints(), kms = pts.slice(1).map((q, i) => distance(pts[i], q) / 1000);
+  // Abschnitte übers Meer: erst eine Fähre anbieten, denn über Wege kommt man dort selten hin.
+  const at = planPoints(), flags = ferryFlags();
+  const sea = flags.map((on, i) => !on && at.length > i + 1 && seaLeg(at[i], at[i + 1]) && confirm(
+    `Zwischen ${at[i].name} und ${at[i + 1].name} liegt Meer.\n\nAls Fähre planen? Mit „Abbrechen“ wird ein Weg gesucht.`));
+  if (sea.includes(true)) { rememberPlan(); setFerryFlags(flags.map((on, i) => on || sea[i])); }
+  const pts = planPoints(), ferry = ferryFlags(), kms = pts.slice(1).map((q, i) => distance(pts[i], q) / 1000).filter((q, i) => !ferry[i]);
   if (askBeforeCalculating(kms, ASK_KM)
     && !confirm(`Die Tour wird in etwa ${legCount(kms, DIRECT_MAX_KM, LEG_KM)} Teilstücken nacheinander berechnet, das dauert.\n\n`
       + "Mit Zwischenhalten bestimmst du den Weg selbst. Trotzdem jetzt berechnen?")) return;
@@ -1831,7 +1988,7 @@ function leaveRough() {
 
 /** Vergleich gilt nur für dieselben Punkte (auf etwa 10 m genau). */
 function prepareComparisons(from, to) {
-  const key = [from, ...plan.vias, to].flatMap((q) => [q.lat, q.lon]).map((v) => v.toFixed(4)).join(",") + (plan.round ? ",rund" : "");
+  const key = [from, ...plan.vias, to].flatMap((q) => [q.lat, q.lon]).map((v) => v.toFixed(4)).join(",") + (plan.round ? ",rund" : "") + (hasFerry() ? "," + ferryFlags().map(Number).join("") : "");
   if (key !== compKey) { compKey = key; comparisons = {}; compareErrors = {}; comparing = false; compToken++; }
 }
 
@@ -1841,23 +1998,31 @@ function prepareComparisons(from, to) {
  * Rundtour: Jeder Abschnitt meidet die vorherigen, damit es auf anderem Weg zurückgeht.
  */
 async function fetchPlanRoute(from, profile, onProgress, guide, alive) {
-  const pts = [from, ...plan.vias, plan.dest], m = pts.length - 1, round = plan.round;
+  const pts = [from, ...plan.vias, plan.dest], m = pts.length - 1, round = plan.round, ferry = ferryFlags();
   const keys = pts.slice(1).map((q, k) => sectionKey(pts[k], q, profile));
   // Abschnitte, die sich nicht geändert haben, kommen aus dem Speicher; fehlende Nachbarn kommen zusammen.
-  const parts = keys.map((key) => recall(key));
+  const parts = keys.map((key, k) => (ferry[k] ? null : recall(key)));
   for (let k = 0; k < m; k++) {
-    if (parts[k]) continue;
+    if (parts[k] || ferry[k]) continue;
     let end = k + 1;
-    while (end < m && !parts[end] && airKm(pts.slice(k, end + 2)) <= BATCH_KM) end++;
+    while (end < m && !parts[end] && !ferry[end] && airKm(pts.slice(k, end + 2)) <= BATCH_KM) end++;
     if (onProgress && m > 1) onProgress(0, 0, end - k > 1 ? 0 : k + 1, m);
     const got = await fetchSections(pts.slice(k, end + 1), profile, onProgress ? (i, c, sub) => onProgress(i, c, k + 1 + sub, m) : null,
       m === 1 ? guide : undefined, alive);
     got.forEach((part, d) => { parts[k + d] = part; remember(keys[k + d], part); });
   }
+  // Überfahrten von Anleger zu Anleger, also von Wegende zu Weganfang.
+  ferry.forEach((on, k) => {
+    if (!on) return;
+    const a = parts[k - 1] && !ferry[k - 1] ? parts[k - 1].points[parts[k - 1].points.length - 1] : pts[k];
+    const b = parts[k + 1] && !ferry[k + 1] ? parts[k + 1].points[0] : pts[k + 1];
+    parts[k] = ferryLeg(a, b, profile);
+  });
   if (m === 1) return parts[0];
   // Rundtour: Was auf schon benutzten Wegen läuft, noch einmal mit Meiden anfragen.
   for (let k = 1; round && k < m; k++) {
-    const avoid = avoidCircles(parts.slice(0, k), pts[k], pts[k + 1]);
+    if (ferry[k]) continue;
+    const avoid = avoidCircles(parts.slice(0, k).filter((q, i) => !ferry[i]), pts[k], pts[k + 1]);
     if (sharedPart(parts[k], avoid) < SHARED_MIN) continue;
     const key = keys[k] + "|" + parts.slice(0, k).map((q) => q.id).join();
     let other = recall(key);
@@ -2181,6 +2346,9 @@ function showRoute(fit) {
   // In der Grobplanung keine (alte) Route zeigen, nur die Luftlinien.
   const shown = plan.rough ? null : plan.route;
   src.setData(shown ? lineOf(shown) : emptyLine);
+  map.getSource("ferry").setData({ type: "FeatureCollection", features: !shown ? [] : ferriesOf(shown).map((g) => ({ type: "Feature", properties: {},
+    geometry: { type: "LineString", coordinates: [pointAtDist(shown, g.from), ...shown.points.filter((q) => q.dist > g.from && q.dist < g.to), pointAtDist(shown, g.to)]
+      .map((q) => [q.lon, q.lat]) } })) });
   if (shown) map.setPaintProperty("route", "line-color", profileOf(shown.profile).color);
   showAlternatives();
   if (fit && mode === "plan" && plan.route) fitRoute();
@@ -2273,8 +2441,9 @@ function showRough(fit) {
   const src = map.getSource && map.getSource("rough");
   if (!src) return;
   const pts = mode === "plan" && plan.rough ? planPoints() : [], features = [];
+  const ferry = ferryFlags();
   for (let i = 1; i < pts.length; i++) {
-    features.push({ type: "Feature", properties: { long: distance(pts[i - 1], pts[i]) > ROUGH_KM * 1000 },
+    features.push({ type: "Feature", properties: { long: !ferry[i - 1] && distance(pts[i - 1], pts[i]) > ROUGH_KM * 1000 },
       geometry: { type: "LineString", coordinates: [[pts[i - 1].lon, pts[i - 1].lat], [pts[i].lon, pts[i].lat]] } });
   }
   src.setData({ type: "FeatureCollection", features });
@@ -2491,7 +2660,7 @@ function openProfileMenu(anchor) {
     ...PROFILES.map((p) => {
       const r = comparisons[p.id];
       return { label: p.name, checked: p.id === plan.profile,
-               sub: r ? `${TRAFFIC[trafficLevel(routeCars(r))].name} · ≈ ${fmtCars(routeCars(r))} · ${fmtKm(routeLength(r))} · ↑ ${Math.round(routeAscent(r))} m`
+               sub: r ? `${TRAFFIC[trafficLevel(routeCars(r))].name} · ≈ ${fmtCars(routeCars(r))} · ${fmtKm(rideLength(r))} · ↑ ${Math.round(routeAscent(r))} m`
                       : compareErrors[p.id] ? "⚠︎ " + shortError(compareErrors[p.id]) : "",
                action: () => setProfile(p.id) };
     }),
@@ -2601,10 +2770,11 @@ function renderResults(results, message) {
 }
 
 function swapEnds() {
-  if (plan.round) { rememberPlan(); plan.vias.reverse(); viasChanged(null); return; }      // andersherum
+  if (plan.round) { const sails = ferryFlags().reverse(); rememberPlan(); plan.vias.reverse(); setFerryFlags(sails); viasChanged(null); return; }      // andersherum
   rememberPlan();
-  const s = plan.dest, d = plan.start || myPosition();
+  const s = plan.dest, d = plan.start || myPosition(), sails = ferryFlags().reverse();
   plan.start = s; plan.dest = d; plan.vias.reverse(); plan.route = null;
+  setFerryFlags(sails); if (s) delete s.ferry;
   savePlan(); showMarkers(); showRough(); calculate();
 }
 
@@ -2619,21 +2789,23 @@ const fileSafe = (t) => String(t).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-
  * `loop`: bei einer Rundtour auch das Ende ausgeben, das auf dem Start liegt.
  */
 function gpxMarks(p, pts, loop) {
-  const via = (v) => (p.round ? "Tacho Wendepunkt" : "Tacho Zwischenhalt") + (v.stop ? ", Etappenende" : "");
+  const sail = (v) => (v.ferry ? ", Fähre" : "");
+  const via = (v) => (p.round ? "Tacho Wendepunkt" : "Tacho Zwischenhalt") + (v.stop ? ", Etappenende" : "") + sail(v);
   const list = pts.map((q, i) => ({ name: q.name, lat: q.lat, lon: q.lon,
-    type: i === 0 ? "Tacho Start" : i === pts.length - 1 ? "Tacho Ziel" : via(q) }));
-  return p.round && !loop ? list.slice(0, -1) : list;
+    type: i === 0 ? "Tacho Start" : i === pts.length - 1 ? "Tacho Ziel" + sail(q) : via(q) }));
+  return p.round && !loop && !pts[pts.length - 1].ferry ? list.slice(0, -1) : list;
 }
 
 /** Start, Ziel und Zwischenhalte aus Punkten einer selbst gesicherten Datei; null bei fremden Dateien. */
 function pointsFromMarks(marks) {
   const is = (word) => (m) => String(m.type || "").startsWith("Tacho " + word);
+  const has = (m, word) => String(m.type).includes(", " + word);
   const point = (m) => ({ name: m.name || "Punkt", lat: m.lat, lon: m.lon });
   const start = marks.find(is("Start")), end = marks.find(is("Ziel")), round = marks.some(is("Wendepunkt"));
   if (!start || !(end || round)) return null;
-  return { start: point(start), dest: point(round ? start : end), round,
+  return { start: point(start), dest: { ...point(round ? start : end), ...(end && has(end, "Fähre") ? { ferry: true } : {}) }, round,
            vias: marks.filter((m) => is("Wendepunkt")(m) || is("Zwischenhalt")(m))
-             .map((m) => ({ ...point(m), ...(m.type.endsWith("Etappenende") ? { stop: true } : {}) })) };
+             .map((m) => ({ ...point(m), ...(has(m, "Etappenende") ? { stop: true } : {}), ...(has(m, "Fähre") ? { ferry: true } : {}) })) };
 }
 
 /** GPX lesen: Trackpunkte (trkpt) und sonst Routen-/Wegpunkte (rtept, wpt). */
@@ -2683,6 +2855,12 @@ async function importGpx(file) {
     const r = routeFromTrack(g.track, base), a = g.track[0], z = g.track[g.track.length - 1];
     Object.assign(plan, { start: { name: `Start (${base})`, lat: a.lat, lon: a.lon },
                           dest: { name: `Ziel (${base})`, lat: z.lat, lon: z.lon }, vias: [], round: false, ...own, rough: false, route: r });
+    // Selbst gewählte Überfahrten wieder erkennen, damit sie nicht als Strecke zählen.
+    if (hasFerry()) {
+      const at = passIndices(r.points, planPoints());
+      if (at) r.segments = ferryFlags().map((on, k) => ({ from: r.points[at[k]].dist, to: r.points[at[k + 1]].dist, surface: on ? "ferry" : "unknown", traffic: 0 }));
+      r.duration *= rideLength(r) / (routeLength(r) || 1);
+    }
     compKey = null; prepareComparisons(plan.start, plan.dest);
     comparisons[plan.profile] = r;
   } else if (g.marks.length >= 2) {
@@ -2746,10 +2924,11 @@ function barHTML(r, colorOf) {
 }
 
 function legendHTML(r, keyOf, info) {
-  const L = routeLength(r) || 1, sums = new Map();
+  // Anteile an der gefahrenen Strecke; die Fähre steht mit ihrer Länge dahinter.
+  const L = rideLength(r) || 1, sums = new Map();
   for (const s of r.segments) sums.set(keyOf(s), (sums.get(keyOf(s)) || 0) + s.to - s.from);
-  return '<div class="legend">' + [...sums].filter(([, m]) => m / L >= 0.005).sort((a, b) => b[1] - a[1]).map(([k, m]) =>
-    `<span><i class="dotc" style="background:${info(k).color}"></i>${esc(info(k).name)} ${Math.round(m / L * 100)} %</span>`).join("") + "</div>";
+  return '<div class="legend">' + [...sums].filter(([, m]) => m / L >= 0.005).sort((a, b) => (a[0] === "ferry") - (b[0] === "ferry") || b[1] - a[1]).map(([k, m]) =>
+    `<span><i class="dotc" style="background:${info(k).color}"></i>${esc(info(k).name)} ${k === "ferry" ? fmtKm(m) : Math.round(m / L * 100) + " %"}</span>`).join("") + "</div>";
 }
 
 /** Steigungsstufen fürs Höhenprofil (bergauf in Fahrtrichtung). */
@@ -2932,7 +3111,7 @@ function renderSelection() {
   if (info) {
     info.innerHTML = `<span>✂ ${fmtKm(from)} – ${fmtKm(to)}</span><span>↔ ${fmtKm(len)}</span><span>↑ ${Math.round(up)} m</span>`
       + (down !== null ? `<span>↓ ${Math.round(down)} m</span><span>⌀ ${fmt1(Math.abs(dEle / len * 100) < 0.05 ? 0 : dEle / len * 100)} %</span>` : "")
-      + `<span>⏱ ${fmtDur(r.duration * len / L)}</span>`
+      + `<span>⏱ ${fmtDur(r.duration * rideDist(r, from, to) / (rideLength(r) || 1))}</span>`
       + '<span class="selBtns"><button class="link" data-sel="fit" title="Auswahl auf der Karte zeigen">🔍</button>'
       + '<button class="link" data-sel="clear" title="Auswahl aufheben">✕</button></span>';
     info.hidden = false;
@@ -3068,7 +3247,7 @@ function shortError(msg) {
 }
 
 const surfaceColor = (s) => SURFACES[s.surface].color;
-const trafficColor = (s) => TRAFFIC[trafficLevel(s.traffic)].color;
+const trafficColor = (s) => isFerry(s) ? SURFACES.ferry.color : TRAFFIC[trafficLevel(s.traffic)].color;
 
 // --- Das Bedienfeld beim Planen: drei Stufen ---
 // Die Regeln stehen in reinen Funktionen (ohne DOM) und werden in tests/web/ geprüft.
@@ -3139,6 +3318,7 @@ function panelParts(stage, q) {
   if (q.situation === "busy") parts.push("busy");
   if (q.situation === "rough") parts.push("estimate");
   if (done) parts.push("stats", q.imported ? "importNote" : stage ? "trafficWord" : "trafficDot");
+  if (done && q.ferries) parts.push("ferryNote");
   if (done) parts.push("probe");
   if (stage >= 1) {
     parts.push("points");
@@ -3236,21 +3416,23 @@ function headHTML(has, r) {
     const pts = planPoints();
     if (pts.length < 2) html += '<div class="warn">Eigene Position noch unbekannt. Sobald sie da ist, geht es weiter, oder wähle den Start selbst.</div>';
     else {
-      const total = pts.slice(1).reduce((s, q, i) => s + distance(pts[i], q), 0), road = total * DETOUR;
+      const ferry = ferryFlags(), air = (sail) => pts.slice(1).reduce((s, q, i) => s + (ferry[i] === sail ? distance(pts[i], q) : 0), 0);
+      const total = air(false), road = total * DETOUR;
       html += `<div class="stats"><div class="stat"><b>≈ ${fmtKm(road)}</b><small>geschätzt</small></div>
         <div class="stat"><b>${fmtKm(total)}</b><small>Luftlinie</small></div>`
         + (plan.stageKm ? `<div class="stat"><b>≈ ${Math.max(1, Math.round(road / 1000 / plan.stageKm))}</b><small>${plan.stageKm < 100 ? "Halbtage" : "Tage"}</small></div>` : "")
-        + "</div>";
+        + "</div>" + (hasFerry() ? `<div class="note">${ferryText(ferry.filter(Boolean).length, air(true))}</div>` : "");
     }
   }
   if (has("stats")) {
     const lvl = TRAFFIC[trafficLevel(routeCars(r))];
-    html += `<div class="stats"><div class="stat"><b>${fmtKm(routeLength(r))}</b><small>Strecke</small></div>
+    html += `<div class="stats"><div class="stat"><b>${fmtKm(rideLength(r))}</b><small>Strecke</small></div>
       <div class="stat"><b>↑ ${Math.round(routeAscent(r))} m</b><small>bergauf</small></div>
       <div class="stat"><b>${tourTime(r.duration)}</b><small>${profileOf(r.profile).foot ? "Gehzeit" : "Fahrzeit"}</small></div>`
       + (has("trafficDot") ? `<div class="stat dot" role="img" aria-label="Verkehr: ${lvl.name}"><b><i style="background:${lvl.color}"></i></b><small>Verkehr</small></div>` : "")
       + (has("trafficWord") ? `<span class="lvl">${lvl.name}<i style="background:${lvl.color}"></i></span>` : "")
       + "</div>";
+    if (has("ferryNote")) html += `<div class="note">${ferryText(ferriesOf(r).length, routeLength(r) - rideLength(r))}</div>`;
     if (has("importNote")) html += `<div class="note">Aus GPX: ${esc(r.imported)} · Belag und Verkehr unbekannt, ${profileOf(r.profile).foot ? "Gehzeit grob (5 km/h)" : "Fahrzeit grob (18 km/h)"}</div>`;
   }
   return html;
@@ -3258,13 +3440,13 @@ function headHTML(has, r) {
 
 /** Start, Zwischenhalte und Ziel mit den Luftlinien dazwischen. */
 function pointsHTML(has) {
-  const pts = planPoints(), last = plan.vias.length;
+  const pts = planPoints(), last = plan.vias.length, ferry = ferryFlags();
   const row = (cls, mark, name, action, label, extra) => `<div class="pt"><button class="name${name ? "" : " placeholder"}" data-a="${action}" aria-label="${esc(label)}">
     <span class="viaMark ${cls}">${mark}</span><span>${esc(name || "Ziel suchen …")}</span></button>${extra}</div>`;
   const leg = (i) => {
     if (pts.length < 2) return "";
-    const d = distance(pts[i], pts[i + 1]), long = plan.rough && d > ROUGH_KM * 1000;
-    return `<div class="rleg${long ? " long" : ""}"><span>${fmtKm(d)} Luftlinie</span>${long ? `<button data-a="via" data-i="${i}">Zwischenhalt?</button>` : ""}</div>`;
+    const d = distance(pts[i], pts[i + 1]), sail = ferry[i], sea = !sail && seaLeg(pts[i], pts[i + 1]), long = plan.rough && !sail && !sea && d > ROUGH_KM * 1000;
+    return `<div class="rleg${long ? " long" : ""}${sail ? " sail" : ""}"><button class="way" data-a="leg" data-i="${i}" aria-label="Abschnitt ${i + 1}: ${sail ? "Fähre" : "Weg"}, ändern">${sail ? "⛴ Fähre · " : ""}${fmtKm(d)}${sail ? "" : sea ? " übers Meer" : " Luftlinie"}<i>▾</i></button>${sea ? `<button class="sea" data-a="ferry" data-i="${i}" aria-label="${esc(pts[i].name)} bis ${esc(pts[i + 1].name)} als Fähre planen">⛴ Fähre?</button>` : ""}${long ? `<button data-a="via" data-i="${i}">Zwischenhalt?</button>` : ""}</div>`;
   };
   const start = plan.start ? plan.start.name : "Meine Position";
   let html = row("start", "S", start, "start", `Start: ${start}, ändern`,
@@ -3288,7 +3470,7 @@ function compareHTML() {
     const c = comparisons[p.id], on = p.id === plan.profile, lvl = c && !c.imported ? TRAFFIC[trafficLevel(routeCars(c))] : null;
     return `<button data-a="profile-set" data-id="${p.id}" aria-pressed="${on}"><i class="swatch" style="background:${p.color}"></i>
       <span class="name">${esc(p.name)}</span>`
-      + (c ? `<span>${fmtKm(routeLength(c))}</span><span>↑ ${Math.round(routeAscent(c))} m</span>`
+      + (c ? `<span>${fmtKm(rideLength(c))}</span><span>↑ ${Math.round(routeAscent(c))} m</span>`
           + (lvl ? `<i class="dotc" role="img" aria-label="${lvl.name}" style="background:${lvl.color}"></i>` : "")
         : `<span class="${compareErrors[p.id] ? "warn" : ""}">${compareErrors[p.id] ? esc(shortError(compareErrors[p.id])) : "–"}</span>`) + "</button>";
   }).join("") + "</div>"
@@ -3328,7 +3510,7 @@ function bodyHTML(has, r) {
   if (has("surface")) html += '<div class="sec">Belag</div>' + barHTML(r, surfaceColor) + legendHTML(r, (s) => s.surface, (k) => SURFACES[k]);
   if (has("traffic")) {
     html += `<div class="sec">Verkehr<span>≈ ${fmtCars(routeCars(r))}, grobe Schätzung</span></div>`
-      + barHTML(r, trafficColor) + legendHTML(r, (s) => trafficLevel(s.traffic), (k) => TRAFFIC[k]);
+      + barHTML(r, trafficColor) + legendHTML(r, (s) => (isFerry(s) ? "ferry" : trafficLevel(s.traffic)), (k) => TRAFFIC[k] || SURFACES[k]);
   }
   if (has("compare")) html += compareHTML();
   if (has("stages")) html += stagesHTML(has("stats") ? r : null);
@@ -3343,7 +3525,7 @@ function renderPlan() {
   if (key !== lastSituation) { stage = stageFor(stage, situation); lastSituation = key; split = false; profileWin = null; }
   if (mode !== "plan") return;
   document.body.classList.toggle("tightMap", stage === 2 && !split);      // wenig Karte: keine Namensschilder
-  const parts = panelParts(stage, { situation, picking: !!picking, split, hasDest: !!plan.dest, crossing: plan.round && !!untangle(plan.start, plan.vias), imported: !!(r && r.imported), vias: plan.vias.length,
+  const parts = panelParts(stage, { situation, picking: !!picking, split, hasDest: !!plan.dest, ferries: r && !plan.rough ? ferriesOf(r).length : 0, crossing: plan.round && !hasFerry() && !!untangle(plan.start, plan.vias), imported: !!(r && r.imported), vias: plan.vias.length,
     far: pts.length > 1 && distance(pts[0], plan.dest) > ROUGH_KM * 1000 });
   const has = (x) => parts.includes(x);
   $("planGrip").setAttribute("aria-label", ["Bedienfeld vergrößern", "Alle Details zeigen", "Bedienfeld verkleinern"][split ? 1 : stage]);
@@ -3365,6 +3547,8 @@ $("summary").addEventListener("click", (e) => {
   const i = b.dataset.i === undefined ? null : +b.dataset.i;
   switch (b.dataset.a) {
     case "start": case "dest": openSearch(b.dataset.a); break;
+    case "leg": openLegMenu(b, i); break;
+    case "ferry": setFerry(i, true); break;
     case "via": openSearch("via", i); break;
     case "edit": openSearch("edit", i); break;
     case "del": removeVia(i); break;
@@ -3441,7 +3625,7 @@ function renderRideInfo() {
       html += `<div class="line warn">↪ Abseits der Route (${pos.off < 1000 ? Math.round(pos.off) + " m" : fmtKm(pos.off)})</div>`;
     } else {
       const seg = segmentAt(r, pos.dist), surf = SURFACES[seg ? seg.surface : "unknown"];
-      html += `<div class="line"><span>noch ${fmtKm(routeLength(r) - pos.dist)}</span>
+      html += `<div class="line"><span>noch ${fmtKm(rideDist(r, pos.dist, routeLength(r)))}</span>
         <span>↑ ${Math.round(routeAscent(r) - r.points[pos.index].ascent)} m</span>
         <span><i class="dotc" style="background:${surf.color}"></i> ${surf.name}</span>`
         + (seg ? `<span><i class="dotc" style="background:${TRAFFIC[trafficLevel(seg.traffic)].color}"></i> ${TRAFFIC[trafficLevel(seg.traffic)].name}</span>` : "")
